@@ -1,6 +1,10 @@
-import { BookMarked, Home, Library, LibraryBig } from "lucide-react";
+import { useState } from "react";
+import { Bell, BookMarked, CheckCheck, Home, Library, LibraryBig, LogOut } from "lucide-react";
+import { useAuth } from "../context/authContext";
 import { useLibrary } from "../context/libraryContext";
+import { formatDateTime } from "../utils/helpers";
 import { TYPE_LABEL } from "../utils/styles";
+import ProfileModal from "./ProfileModal";
 
 const NAV = [
   { id: "home", label: "Trang chủ", icon: Home },
@@ -8,17 +12,17 @@ const NAV = [
   { id: "my", label: "Thư viện của tôi", icon: BookMarked },
 ];
 
-/** Thanh điều hướng của Cổng Độc giả. */
+/** Thanh điều hướng của Cổng Độc giả (kèm Chuông thông báo tự động). */
 export default function Header({ page, onNavigate }) {
-  const { currentUser, reservations, borrows } = useLibrary();
-  const activeRes = reservations.filter((r) => r.userId === currentUser.id && r.status === "ACTIVE").length;
-  const activeBorrow = borrows.filter(
-    (b) => b.userId === currentUser.id && (b.status === "BORROWED" || b.status === "OVERDUE"),
-  ).length;
-  const badge = activeRes + activeBorrow;
+  const { currentUser, reservations, borrows, notifications, actions, notify } = useLibrary();
+  const { logout } = useAuth();
+  const [profile, setProfile] = useState(false);
+  const [bellOpen, setBellOpen] = useState(false);
+  const badge = reservations.filter((r) => r.userId === currentUser.id).length + borrows.filter((b) => b.userId === currentUser.id).length;
+  const unread = notifications.filter((n) => !n.isRead).length;
 
   return (
-    <header className="sticky top-[41px] z-30 border-b border-slate-200 bg-white/90 backdrop-blur">
+    <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/90 backdrop-blur">
       <div className="mx-auto flex max-w-7xl items-center gap-6 px-4 py-3">
         <button onClick={() => onNavigate("home")} className="flex items-center gap-2.5">
           <span className="rounded-xl bg-gradient-to-br from-blue-700 to-indigo-700 p-2 text-white shadow">
@@ -26,7 +30,7 @@ export default function Header({ page, onNavigate }) {
           </span>
           <span className="text-left leading-tight">
             <span className="block text-sm font-extrabold text-slate-900">Thư viện Số AI</span>
-            <span className="block text-[11px] font-medium text-slate-500">Hanoi University</span>
+            <span className="block text-[11px] font-medium text-slate-500">Cổng Độc giả</span>
           </span>
         </button>
         <nav className="flex flex-1 gap-1">
@@ -40,24 +44,75 @@ export default function Header({ page, onNavigate }) {
             >
               <n.icon size={17} />
               <span className="hidden md:inline">{n.label}</span>
-              {n.id === "my" && badge > 0 && (
-                <span className="rounded-full bg-blue-600 px-1.5 text-[11px] font-bold text-white">{badge}</span>
-              )}
+              {n.id === "my" && badge > 0 && <span className="rounded-full bg-blue-600 px-1.5 text-[11px] font-bold text-white">{badge}</span>}
             </button>
           ))}
         </nav>
-        <div className="flex items-center gap-3">
-          <div className="hidden text-right leading-tight sm:block">
-            <p className="text-sm font-semibold text-slate-900">{currentUser.name}</p>
-            <p className="text-[11px] text-slate-500">
-              {TYPE_LABEL[currentUser.type]} · {currentUser.code}
-            </p>
-          </div>
-          <span className="flex h-9 w-9 items-center justify-center rounded-full bg-blue-100 text-sm font-bold text-blue-700">
-            {currentUser.name.split(" ").pop()[0]}
-          </span>
+
+        <div className="relative flex items-center gap-2">
+          <button
+            onClick={() => setBellOpen((v) => !v)}
+            className="relative rounded-xl p-2 text-slate-600 hover:bg-slate-100"
+            title="Thông báo"
+          >
+            <Bell size={19} />
+            {unread > 0 && (
+              <span className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
+                {unread}
+              </span>
+            )}
+          </button>
+
+          {bellOpen && (
+            <div className="absolute right-0 top-12 z-40 w-80 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:w-96">
+              <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+                <p className="text-sm font-bold text-slate-900">Thông báo ({unread} chưa đọc)</p>
+                {unread > 0 && (
+                  <button
+                    onClick={() => actions.readAllNotifications()}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline"
+                  >
+                    <CheckCheck size={14} /> Đọc tất cả
+                  </button>
+                )}
+              </div>
+              <div className="max-h-80 divide-y divide-slate-100 overflow-y-auto">
+                {notifications.length ? (
+                  notifications.map((n) => (
+                    <div
+                      key={n.id}
+                      onClick={() => !n.isRead && actions.readNotification(n.id)}
+                      className={`cursor-pointer px-4 py-3 text-xs transition hover:bg-slate-50 ${n.isRead ? "opacity-65" : "bg-blue-50/40"}`}
+                    >
+                      <p className="font-bold text-slate-900">{n.title}</p>
+                      <p className="mt-0.5 leading-relaxed text-slate-600">{n.message}</p>
+                      <p className="mt-1 text-[10px] text-slate-400">{formatDateTime(n.at)}</p>
+                    </div>
+                  ))
+                ) : (
+                  <p className="px-4 py-8 text-center text-xs text-slate-400">Chưa có thông báo nào.</p>
+                )}
+              </div>
+            </div>
+          )}
+
+          <button onClick={() => setProfile(true)} className="flex items-center gap-3 rounded-xl px-2 py-1 transition hover:bg-slate-100" title="Tài khoản của tôi">
+            <div className="hidden text-right leading-tight sm:block">
+              <p className="text-sm font-semibold text-slate-900">{currentUser.name}</p>
+              <p className="text-[11px] text-slate-500">
+                {TYPE_LABEL[currentUser.type]} · {currentUser.code}
+              </p>
+            </div>
+            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-blue-100 text-sm font-bold text-blue-700">
+              {currentUser.name.trim().split(" ").pop()[0]}
+            </span>
+          </button>
+          <button onClick={logout} title="Đăng xuất" className="rounded-lg p-2 text-slate-500 hover:bg-rose-50 hover:text-rose-600">
+            <LogOut size={18} />
+          </button>
         </div>
       </div>
+      {profile && <ProfileModal onClose={() => setProfile(false)} notify={notify} />}
     </header>
   );
 }

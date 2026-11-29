@@ -1,0 +1,110 @@
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy import inspect, select, text
+
+from . import config, models
+from .database import Base, SessionLocal, engine, ensure_database
+from .routers import admin, auth, books, circulation, digital, extras
+from .security import hash_password
+from .services import scheduler
+from .services.settings_service import DEFAULTS
+
+logging.basicConfig(level=logging.INFO)
+log = logging.getLogger("thuvienso")
+
+DEFAULT_CATEGORIES = ["Công nghệ thông tin", "Kinh tế", "Ngoại ngữ", "Khoa học xã hội", "Khoa học tự nhiên"]
+
+# Tự động bổ sung cột mới khi nâng cấp trên schema `thuvienso` đã tạo sẵn
+_MIGRATIONS = [
+    ("users", "locked_until", "DATETIME NULL"),
+    ("users", "lock_reason", "VARCHAR(255) NULL"),
+    ("categories", "parent_id", "INT NULL"),
+    ("shelves", "aisle", "VARCHAR(30) NOT NULL DEFAULT ''"),
+    ("books", "is_visible", "BOOLEAN NOT NULL DEFAULT 1"),
+    ("borrow_records", "renewed_count", "INT NOT NULL DEFAULT 0"),
+    ("search_history", "latency_ms", "INT NOT NULL DEFAULT 0"),
+]
+
+
+def _migrate_columns() -> None:
+    insp = inspect(engine)
+    tables = set(insp.get_table_names())
+    with engine.begin() as conn:
+        for table, col, col_def in _MIGRATIONS:
+            if table not in tables:
+                continue
+            existing = {c["name"] for c in insp.get_columns(table)}
+            if col not in existing:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {col_def}"))
+                log.info("Đã tự động thêm cột %s.%s", table, col)
+
+
+def init_database() -> None:
+    ensure_database()
+    Base.metadata.create_all(engine)
+    _migrate_columns()
+    with SessionLocal() as db:
+        if not db.scalar(select(models.Category.id).limit(1)):
+            db.add_all([models.Category(name=n) for n in DEFAULT_CATEGORIES])
+        existing = {s.key for s in db.scalars(select(models.Setting)).all()}
+        for key, value in DEFAULTS.items():
+            if key not in existing:
+                db.add(models.Setting(key=key, value=str(value)))
+        if not db.scalar(select(models.User.id).limit(1)):
+            db.add(
+                models.User(
+                    full_name=config.ADMIN_NAME,
+                    email=config.ADMIN_EMAIL,
+                    code=config.ADMIN_CODE.upper(),
+                    password_hash=hash_password(config.ADMIN_PASSWORD),
+                    role="admin",
+                    user_type="staff",
+                    status="active",
+                )
+            )
+            log.warning("Đã tạo tài khoản Admin đầu tiên: %s – hãy đổi mật khẩu sau khi đăng nhập!", config.ADMIN_EMAIL)
+        db.commit()
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    init_database()
+    scheduler.start()
+    yield
+    scheduler.stop()
+
+
+app = FastAPI(title="Hệ thống Quản lý Thư viện Số & Truyền thống tích hợp AI", version="1.0.0", lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=config.CORS_ORIGINS,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_handler(_: Request, exc: RequestValidationError):
+    first = exc.errors()[0] if exc.errors() else {}
+    field = ".".join(str(p) for p in first.get("loc", [])[1:]) or "dữ liệu"
+    msg = str(first.get("msg", "không hợp lệ")).replace("Value error, ", "")
+    return JSONResponse(status_code=422, content={"detail": f"Dữ liệu không hợp lệ ({field}): {msg}"})
+
+
+api = "/api"
+for r in (auth.router, books.router, circulation.router, digital.router, admin.router, extras.router):
+    app.include_router(r, prefix=api)
+app.mount(f"{api}/files/covers", StaticFiles(directory=config.COVERS_DIR), name="covers")
+
+
+@app.get(f"{api}/health")
+def health():
+    return {"status": "ok"}

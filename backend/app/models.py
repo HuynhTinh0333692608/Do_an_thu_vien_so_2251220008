@@ -1,0 +1,247 @@
+from datetime import date, datetime, timezone
+
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy.dialects import mysql
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .database import Base
+
+LongText = Text().with_variant(mysql.LONGTEXT(), "mysql")
+
+
+def utcnow() -> datetime:
+    """Thời gian UTC (naive) – lưu thống nhất trong MySQL."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    full_name: Mapped[str] = mapped_column(String(150))
+    email: Mapped[str] = mapped_column(String(190), unique=True, index=True)
+    code: Mapped[str] = mapped_column(String(50), unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(String(255))
+    role: Mapped[str] = mapped_column(String(20), default="reader")  # reader | librarian | admin
+    user_type: Mapped[str] = mapped_column(String(20), default="student")  # student | lecturer | staff
+    status: Mapped[str] = mapped_column(String(20), default="active")  # active | locked
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    lock_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Category(Base):
+    __tablename__ = "categories"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), unique=True)
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey("categories.id"), nullable=True)
+
+
+class Shelf(Base):
+    __tablename__ = "shelves"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(30), unique=True)
+    floor: Mapped[int] = mapped_column(Integer, default=1)
+    aisle: Mapped[str] = mapped_column(String(30), default="")  # Dãy kệ (VD: A, B, Dãy 1)
+    category_id: Mapped[int | None] = mapped_column(ForeignKey("categories.id"), nullable=True)
+    capacity: Mapped[int] = mapped_column(Integer, default=100)
+
+
+class Book(Base):
+    __tablename__ = "books"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(300), index=True)
+    author: Mapped[str] = mapped_column(String(250), default="")
+    publish_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    summary: Mapped[str] = mapped_column(Text, default="")
+    category_id: Mapped[int | None] = mapped_column(ForeignKey("categories.id"), nullable=True)
+    shelf_id: Mapped[int | None] = mapped_column(ForeignKey("shelves.id"), nullable=True)
+    price: Mapped[int] = mapped_column(Integer, default=0)
+    # 3 cấp độ bản số: public (Công khai nội bộ) | restricted (Hạn chế 10 trang) | internal (Nội bộ tại chỗ) | NULL
+    access_level: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    is_visible: Mapped[bool] = mapped_column(Boolean, default=True)
+    file_path: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    file_name: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    cover_path: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    content_text: Mapped[str] = mapped_column(LongText, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+    category: Mapped["Category | None"] = relationship()
+    shelf: Mapped["Shelf | None"] = relationship()
+    copies: Mapped[list["BookCopy"]] = relationship(
+        back_populates="book", cascade="all, delete-orphan", order_by="BookCopy.id"
+    )
+
+
+class BookCopy(Base):
+    __tablename__ = "book_copies"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    book_id: Mapped[int] = mapped_column(ForeignKey("books.id", ondelete="CASCADE"), index=True)
+    barcode: Mapped[str] = mapped_column(String(60), unique=True, index=True)
+    status: Mapped[str] = mapped_column(String(20), default="AVAILABLE", index=True)
+
+    book: Mapped["Book"] = relationship(back_populates="copies")
+
+
+class Reservation(Base):
+    __tablename__ = "reservations"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(30), unique=True)
+    book_id: Mapped[int] = mapped_column(ForeignKey("books.id"), index=True)
+    copy_id: Mapped[int] = mapped_column(ForeignKey("book_copies.id"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    status: Mapped[str] = mapped_column(String(20), default="ACTIVE", index=True)
+
+    book: Mapped["Book"] = relationship()
+    copy: Mapped["BookCopy"] = relationship()
+    user: Mapped["User"] = relationship()
+
+
+class BorrowRecord(Base):
+    __tablename__ = "borrow_records"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(30), unique=True)
+    book_id: Mapped[int] = mapped_column(ForeignKey("books.id"), index=True)
+    copy_id: Mapped[int] = mapped_column(ForeignKey("book_copies.id"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    librarian_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    borrowed_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    due_at: Mapped[datetime] = mapped_column(DateTime)
+    returned_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    renewed_count: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(20), default="BORROWED", index=True)
+    condition: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    source: Mapped[str] = mapped_column(String(20), default="WALKIN")
+
+    book: Mapped["Book"] = relationship()
+    copy: Mapped["BookCopy"] = relationship()
+    user: Mapped["User"] = relationship(foreign_keys=[user_id])
+
+
+class Penalty(Base):
+    __tablename__ = "penalties"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(30), unique=True)
+    borrow_id: Mapped[int] = mapped_column(ForeignKey("borrow_records.id"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    book_id: Mapped[int] = mapped_column(ForeignKey("books.id"))
+    reason: Mapped[str] = mapped_column(String(500))
+    amount: Mapped[int] = mapped_column(Integer)
+    paid: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    user: Mapped["User"] = relationship()
+    book: Mapped["Book"] = relationship()
+
+
+class SearchHistory(Base):
+    __tablename__ = "search_history"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    query: Mapped[str] = mapped_column(String(500))
+    mode: Mapped[str] = mapped_column(String(20))
+    result_count: Mapped[int] = mapped_column(Integer, default=0)
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Favorite(Base):
+    __tablename__ = "favorites"
+    __table_args__ = (UniqueConstraint("user_id", "book_id", name="uq_favorite"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    book_id: Mapped[int] = mapped_column(ForeignKey("books.id", ondelete="CASCADE"))
+
+
+class Holiday(Base):
+    """Lịch nghỉ Lễ/Tết – được tự động trừ khi tính số ngày trễ hạn."""
+    __tablename__ = "holidays"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    holiday_date: Mapped[date] = mapped_column(Date, unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(150))
+
+
+class SystemLog(Base):
+    """Nhật ký hệ thống (System Logs) cho các thao tác quản trị & nghiệp vụ quan trọng."""
+    __tablename__ = "system_logs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    actor_name: Mapped[str] = mapped_column(String(150), default="Hệ thống")
+    action: Mapped[str] = mapped_column(String(80), index=True)
+    target: Mapped[str] = mapped_column(String(150), default="")
+    detail: Mapped[str] = mapped_column(String(500), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Setting(Base):
+    __tablename__ = "settings"
+
+    key: Mapped[str] = mapped_column(String(60), primary_key=True)
+    value: Mapped[str] = mapped_column(String(255))
+
+
+class Notification(Base):
+    """Thông báo trong ứng dụng (nhắc hạn trả, sắp hết hạn giữ chỗ, phạt mới, sách có lại)."""
+    __tablename__ = "notifications"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(160))
+    message: Mapped[str] = mapped_column(String(500))
+    kind: Mapped[str] = mapped_column(String(30), default="info")  # due_soon | res_soon | penalty | waitlist | info
+    ref_key: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)  # chống gửi trùng cùng 1 sự kiện
+    is_read: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Waitlist(Base):
+    """Danh sách chờ nhận thông báo khi sách hết bản khả dụng có người trả."""
+    __tablename__ = "waitlists"
+    __table_args__ = (UniqueConstraint("user_id", "book_id", name="uq_waitlist"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    book_id: Mapped[int] = mapped_column(ForeignKey("books.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ReadingProgress(Base):
+    """Lưu số trang PDF đang đọc dở của từng độc giả."""
+    __tablename__ = "reading_progress"
+    __table_args__ = (UniqueConstraint("user_id", "book_id", name="uq_reading_progress"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    book_id: Mapped[int] = mapped_column(ForeignKey("books.id", ondelete="CASCADE"))
+    page: Mapped[int] = mapped_column(Integer, default=1)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class BookReview(Base):
+    """Đánh giá sao (1-5) và bình luận ngắn của độc giả."""
+    __tablename__ = "book_reviews"
+    __table_args__ = (UniqueConstraint("user_id", "book_id", name="uq_book_review"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    book_id: Mapped[int] = mapped_column(ForeignKey("books.id", ondelete="CASCADE"), index=True)
+    rating: Mapped[int] = mapped_column(Integer)
+    comment: Mapped[str] = mapped_column(String(600), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    user: Mapped["User"] = relationship()

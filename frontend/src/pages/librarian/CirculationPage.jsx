@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { Banknote, CircleCheck, CircleX, ClipboardCheck, Footprints, ScanLine, Ticket, Undo2, UserRound } from "lucide-react";
+import { Banknote, Camera, CircleCheck, CircleX, ClipboardCheck, Footprints, Printer, ScanLine, Ticket, Undo2, UserRound } from "lucide-react";
+import BarcodeScannerModal from "../../components/BarcodeScannerModal";
 import { EmptyState, PageHeader, Pill, Tabs } from "../../components/ui";
 import { useLibrary } from "../../context/libraryContext";
-import { CONDITION_OPTIONS, calcPenalty, formatCountdown, formatDate, formatDateTime, formatVND, isActiveBorrow, readerLimits, useNow } from "../../utils/helpers";
+import { CONDITION_OPTIONS, calcPenalty, formatCountdown, formatDate, formatDateTime, formatVND, readerLimits, useNow } from "../../utils/helpers";
 import { btnPrimary, btnSecondary, COPY_STATUS_STYLE, inputCls, labelCls, TYPE_LABEL } from "../../utils/styles";
 
 /** Quầy lưu thông: Mượn (nhận giữ chỗ / Walk-in), Trả sách & tính phạt, Thu phạt. */
@@ -10,8 +11,8 @@ export default function CirculationPage() {
   const { reservations, borrows, penalties } = useLibrary();
   const [tab, setTab] = useState("borrow");
   const tabs = [
-    { id: "borrow", label: "Mượn sách", icon: ClipboardCheck, badge: reservations.filter((r) => r.status === "ACTIVE").length },
-    { id: "return", label: "Trả sách & tính phạt", icon: Undo2, badge: borrows.filter(isActiveBorrow).length },
+    { id: "borrow", label: "Mượn sách", icon: ClipboardCheck, badge: reservations.length },
+    { id: "return", label: "Trả sách & tính phạt", icon: Undo2, badge: borrows.length },
     { id: "penalty", label: "Thu phạt", icon: Banknote, badge: penalties.filter((p) => !p.paid).length },
   ];
   return (
@@ -50,16 +51,10 @@ function BorrowTab() {
 }
 
 function ReservationPickup() {
-  const { reservations, books, users, actions, run } = useLibrary();
+  const { reservations, actions, run } = useLibrary();
   const [q, setQ] = useState("");
   const now = useNow(1000);
-  const list = reservations
-    .filter((r) => r.status === "ACTIVE")
-    .filter((r) => {
-      const u = users.find((x) => x.id === r.userId);
-      const hay = `${r.code} ${u?.name} ${u?.code}`.toLowerCase();
-      return hay.includes(q.toLowerCase());
-    });
+  const list = reservations.filter((r) => `${r.code} ${r.userName} ${r.userCode}`.toLowerCase().includes(q.toLowerCase()));
 
   return (
     <div>
@@ -78,20 +73,16 @@ function ReservationPickup() {
             </thead>
             <tbody className="divide-y divide-slate-100">
               {list.map((r) => {
-                const u = users.find((x) => x.id === r.userId);
-                const b = books.find((x) => x.id === r.bookId);
                 const left = r.expiresAt - now;
                 return (
                   <tr key={r.code}>
                     <td className="px-4 py-3 font-mono font-bold text-amber-700">{r.code}</td>
                     <td className="px-4 py-3">
-                      <p className="font-semibold">{u.name}</p>
-                      <p className="text-xs text-slate-500">
-                        {TYPE_LABEL[u.type]} · {u.code}
-                      </p>
+                      <p className="font-semibold">{r.userName}</p>
+                      <p className="text-xs text-slate-500">{r.userCode}</p>
                     </td>
                     <td className="px-4 py-3">
-                      <p>{b.title}</p>
+                      <p>{r.bookTitle}</p>
                       <p className="font-mono text-xs text-slate-500">{r.barcode}</p>
                     </td>
                     <td className={`px-4 py-3 font-mono font-bold ${left <= 0 ? "text-rose-600" : "text-slate-700"}`}>{formatCountdown(left)}</td>
@@ -114,34 +105,43 @@ function ReservationPickup() {
 }
 
 function WalkIn() {
-  const { users, books, borrows, reservations, config, actions } = useLibrary();
-  const readers = users.filter((u) => u.role === "reader");
+  const { readers, config, actions } = useLibrary();
   const [userId, setUserId] = useState(readers[0]?.id || "");
   const [barcode, setBarcode] = useState("");
+  const [scanOpen, setScanOpen] = useState(false);
+  const [lookup, setLookup] = useState(null);
   const [result, setResult] = useState(null);
 
-  const user = users.find((u) => u.id === Number(userId));
+  const selectedId = readers.some((r) => r.id === Number(userId)) ? Number(userId) : readers[0]?.id || "";
+  const user = readers.find((u) => u.id === selectedId);
   const { limit, days } = readerLimits(user, config);
-  const used =
-    borrows.filter((b) => b.userId === user?.id && isActiveBorrow(b)).length +
-    reservations.filter((r) => r.userId === user?.id && r.status === "ACTIVE").length;
 
-  // Gợi ý mã mẫu để mô phỏng quét: 1 sẵn có, 1 đã giữ chỗ, 1 đang mượn
-  const allCopies = books.flatMap((b) => b.copies.map((c) => ({ ...c, title: b.title })));
-  const samples = ["AVAILABLE", "RESERVED", "BORROWED"].map((st) => allCopies.find((c) => c.status === st)).filter(Boolean);
-
-  const submit = (e) => {
-    e.preventDefault();
-    setResult(actions.borrowWalkIn(userId, barcode));
-    setBarcode("");
+  const checkBarcode = async () => {
+    if (!barcode.trim()) return setLookup(null);
+    const r = await actions.lookupCopy(barcode);
+    setLookup(r.ok ? { ok: true, copy: r.data } : { ok: false, message: r.message });
   };
+
+  const submit = async (e) => {
+    e.preventDefault();
+    const res = await actions.borrowWalkIn(selectedId, barcode);
+    setResult(res);
+    if (res.ok) {
+      setBarcode("");
+      setLookup(null);
+    }
+  };
+
+  if (!readers.length) {
+    return <EmptyState icon={UserRound} title="Chưa có tài khoản độc giả nào" hint="Độc giả tự đăng ký trên màn hình đăng nhập hoặc Admin thêm trong Quản lý người dùng." />;
+  }
 
   return (
     <div className="grid gap-6 lg:grid-cols-2">
       <form onSubmit={submit} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
         <div>
           <label className={labelCls}>Độc giả</label>
-          <select value={userId} onChange={(e) => setUserId(e.target.value)} className={inputCls}>
+          <select value={selectedId} onChange={(e) => setUserId(e.target.value)} className={inputCls}>
             {readers.map((u) => (
               <option key={u.id} value={u.id}>
                 {u.name} — {TYPE_LABEL[u.type]} ({u.code}){u.status === "locked" ? " 🔒 đình chỉ" : ""}
@@ -153,17 +153,50 @@ function WalkIn() {
           <div className="flex items-center gap-3 rounded-xl bg-slate-50 p-3 text-xs text-slate-600">
             <UserRound size={16} className="text-blue-600" />
             <span>
-              Hạn mức gộp: <b>{used}/{limit}</b> cuốn · mượn <b>{days} ngày</b> ({user.type === "lecturer" ? "Giảng viên" : "Sinh viên"})
+              Hạn mức gộp: <b>{user.used}/{limit}</b> cuốn · mượn <b>{days} ngày</b> ({TYPE_LABEL[user.type]})
+              {user.unpaid > 0 && <span className="ml-2 font-bold text-rose-600">· Nợ phạt {formatVND(user.unpaid)}</span>}
             </span>
           </div>
         )}
         <div>
-          <label className={labelCls}>Quét mã cá biệt (Barcode)</label>
-          <div className="relative">
-            <ScanLine size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input value={barcode} onChange={(e) => setBarcode(e.target.value)} placeholder="VD: TV-001-03" className={`${inputCls} !pl-10 font-mono`} />
+          <label className={labelCls}>Quét / nhập mã cá biệt (Barcode)</label>
+          <div className="flex gap-2">
+            <div className="relative flex-1">
+              <ScanLine size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input value={barcode} onChange={(e) => setBarcode(e.target.value)} placeholder="VD: TV-001" className={`${inputCls} !pl-10 font-mono`} />
+            </div>
+            <button type="button" onClick={() => setScanOpen(true)} className={btnSecondary} title="Quét QR/Barcode bằng Webcam">
+              <Camera size={16} /> Webcam
+            </button>
+            <button type="button" onClick={checkBarcode} className={btnSecondary}>
+              Kiểm tra
+            </button>
           </div>
         </div>
+        {scanOpen && (
+          <BarcodeScannerModal
+            title="Quét mã sách (QR / Barcode)"
+            onScan={(code) => {
+              setBarcode(code);
+              actions.lookupCopy(code).then((r) => setLookup(r.ok ? { ok: true, copy: r.data } : { ok: false, message: r.message }));
+            }}
+            onClose={() => setScanOpen(false)}
+          />
+        )}
+        {lookup && (
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
+            {lookup.ok ? (
+              <div className="flex items-center justify-between gap-2">
+                <span>
+                  <b className="font-mono">{lookup.copy.barcode}</b> — {lookup.copy.title}
+                </span>
+                <Pill className={COPY_STATUS_STYLE[lookup.copy.status]}>{lookup.copy.status}</Pill>
+              </div>
+            ) : (
+              <p className="text-rose-600">{lookup.message}</p>
+            )}
+          </div>
+        )}
         <button type="submit" className={`${btnPrimary} w-full`}>
           Xác nhận mượn
         </button>
@@ -175,18 +208,13 @@ function WalkIn() {
         )}
       </form>
 
-      <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-        <p className="mb-1 text-sm font-bold text-slate-900">Mô phỏng quét mã</p>
-        <p className="mb-4 text-xs text-slate-500">Bấm để điền nhanh — thử bản đã giữ chỗ (RESERVED) để xem cảnh báo chặn Walk-in.</p>
-        <div className="space-y-2">
-          {samples.map((c) => (
-            <button key={c.barcode} onClick={() => setBarcode(c.barcode)} className="flex w-full items-center gap-3 rounded-xl border border-slate-200 p-3 text-left transition hover:border-blue-300 hover:bg-blue-50/40">
-              <span className="font-mono text-sm font-bold text-slate-800">{c.barcode}</span>
-              <span className="flex-1 truncate text-xs text-slate-500">{c.title}</span>
-              <Pill className={COPY_STATUS_STYLE[c.status]}>{c.status}</Pill>
-            </button>
-          ))}
-        </div>
+      <div className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-600 shadow-sm">
+        <p className="mb-2 font-bold text-slate-900">Quy tắc kiểm tra tại quầy</p>
+        <ul className="list-disc space-y-1.5 pl-5 text-xs leading-relaxed">
+          <li>Tự động kiểm tra tài khoản bị đình chỉ hoặc còn tiền phạt chưa đóng.</li>
+          <li>Kiểm tra hạn mức gộp (đang mượn + đang giữ chỗ): SV {config.studentLimit} cuốn/{config.studentDays} ngày; GV {config.lecturerLimit} cuốn/{config.lecturerDays} ngày.</li>
+          <li>Chặn Walk-in nếu bản sao đang ở trạng thái <b>RESERVED</b> (đã có người đặt giữ chỗ trước).</li>
+        </ul>
       </div>
     </div>
   );
@@ -194,35 +222,50 @@ function WalkIn() {
 
 /* ------------------------------ TRẢ ------------------------------ */
 function ReturnTab() {
-  const { borrows, books, users, config, actions, run } = useLibrary();
+  const { borrows, holidays, config, actions, run } = useLibrary();
   const now = useNow(1000);
   const [q, setQ] = useState("");
+  const [scanOpen, setScanOpen] = useState(false);
   const [selId, setSelId] = useState(null);
   const [condition, setCondition] = useState("ok");
+  const [damageFee, setDamageFee] = useState("");
+  const [lockWeeks, setLockWeeks] = useState(0);
 
-  const active = borrows.filter(isActiveBorrow);
-  const list = active.filter((b) => {
-    const u = users.find((x) => x.id === b.userId);
-    const bk = books.find((x) => x.id === b.bookId);
-    return `${b.id} ${b.barcode} ${u?.name} ${u?.code} ${bk?.title}`.toLowerCase().includes(q.toLowerCase());
-  });
-  const sel = active.find((b) => b.id === selId);
-  const selBook = sel && books.find((b) => b.id === sel.bookId);
-  const selUser = sel && users.find((u) => u.id === sel.userId);
-  const pen = sel ? calcPenalty({ borrow: sel, book: selBook, condition, config, now }) : null;
+  const list = borrows.filter((b) => `${b.id} ${b.barcode} ${b.userName} ${b.userCode} ${b.bookTitle}`.toLowerCase().includes(q.toLowerCase()));
+  const sel = borrows.find((b) => b.id === selId);
+  const pen = sel ? calcPenalty({ borrow: sel, condition, config, now, holidays, damageFee }) : null;
 
-  const confirm = () => {
-    const r = run(actions.returnBook(sel.id, condition));
+  const confirm = async () => {
+    const fee = condition === "damaged" && Number(damageFee) > 0 ? Number(damageFee) : null;
+    const r = await run(actions.returnBook(sel.id, condition, fee, Number(lockWeeks) || 0));
     if (r.ok) {
       setSelId(null);
       setCondition("ok");
+      setDamageFee("");
+      setLockWeeks(0);
     }
   };
 
   return (
     <div className="grid gap-6 xl:grid-cols-5">
       <div className="xl:col-span-3">
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Tìm theo mã phiếu, barcode, tên độc giả…" className={`${inputCls} mb-4 max-w-md`} />
+        <div className="mb-4 flex gap-2">
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Tìm theo mã phiếu, barcode, tên độc giả…" className={`${inputCls} max-w-md`} />
+          <button type="button" onClick={() => setScanOpen(true)} className={btnSecondary} title="Quét QR/Barcode sách để tìm nhanh phiếu mượn">
+            <Camera size={16} /> Quét Webcam
+          </button>
+        </div>
+        {scanOpen && (
+          <BarcodeScannerModal
+            title="Quét mã sách cần trả"
+            onScan={(code) => {
+              setQ(code);
+              const found = borrows.find((b) => b.barcode.toLowerCase() === code.toLowerCase());
+              if (found) setSelId(found.id);
+            }}
+            onClose={() => setScanOpen(false)}
+          />
+        )}
         {list.length ? (
           <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
             <table className="w-full text-sm">
@@ -236,18 +279,16 @@ function ReturnTab() {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {list.map((b) => {
-                  const u = users.find((x) => x.id === b.userId);
-                  const bk = books.find((x) => x.id === b.bookId);
                   const late = now > b.dueAt;
                   return (
                     <tr key={b.id} onClick={() => setSelId(b.id)} className={`cursor-pointer transition ${selId === b.id ? "bg-blue-50" : "hover:bg-slate-50"}`}>
                       <td className="px-4 py-3 font-mono text-xs font-bold">{b.id}</td>
                       <td className="px-4 py-3">
-                        <p className="font-semibold">{u.name}</p>
-                        <p className="text-xs text-slate-500">{u.code}</p>
+                        <p className="font-semibold">{b.userName}</p>
+                        <p className="text-xs text-slate-500">{b.userCode}</p>
                       </td>
                       <td className="px-4 py-3">
-                        <p className="line-clamp-1">{bk.title}</p>
+                        <p className="line-clamp-1">{b.bookTitle}</p>
                         <p className="font-mono text-xs text-slate-500">{b.barcode}</p>
                       </td>
                       <td className="px-4 py-3">
@@ -268,12 +309,21 @@ function ReturnTab() {
       <div className="xl:col-span-2">
         {sel ? (
           <div className="sticky top-16 space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Nhận trả sách</p>
-              <p className="mt-1 font-bold text-slate-900">{selBook.title}</p>
-              <p className="text-xs text-slate-500">
-                {selUser.name} · mượn {formatDate(sel.borrowedAt)} · hạn {formatDate(sel.dueAt)}
-              </p>
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Nhận trả sách</p>
+                <p className="mt-1 font-bold text-slate-900">{sel.bookTitle}</p>
+                <p className="text-xs text-slate-500">
+                  {sel.userName} · mượn {formatDate(sel.borrowedAt)} · hạn {formatDate(sel.dueAt)}
+                </p>
+              </div>
+              <button
+                onClick={() => run(actions.downloadFile(`/circulation/receipt/borrow/${sel.id}`, `phieu-muon-${sel.id}.pdf`, true))}
+                className={`${btnSecondary} !px-2.5 !py-1.5 !text-xs`}
+                title="In phiếu mượn PDF"
+              >
+                <Printer size={14} /> In phiếu
+              </button>
             </div>
             <div>
               <label className={labelCls}>Tình trạng sách</label>
@@ -287,8 +337,31 @@ function ReturnTab() {
                 ))}
               </div>
             </div>
+            {condition === "damaged" && (
+              <div>
+                <label className={labelCls}>Chi phí tái tạo trang tùy chỉnh (để trống = {config.damagedPercent}% giá bìa)</label>
+                <input type="number" min={0} step={1000} value={damageFee} onChange={(e) => setDamageFee(e.target.value)} placeholder="VD: 15000" className={inputCls} />
+              </div>
+            )}
+            {(pen.overdueDays > 0 || condition !== "ok") && (
+              <div>
+                <label className={labelCls}>Đình chỉ quyền mượn (nếu tái phạm vi phạm)</label>
+                <select value={lockWeeks} onChange={(e) => setLockWeeks(Number(e.target.value))} className={inputCls}>
+                  <option value={0}>Không khóa tài khoản</option>
+                  <option value={1}>Khóa quyền mượn 1 tuần</option>
+                  <option value={2}>Khóa quyền mượn 2 tuần</option>
+                  <option value={3}>Khóa quyền mượn 3 tuần</option>
+                  <option value={4}>Khóa quyền mượn 4 tuần</option>
+                </select>
+              </div>
+            )}
             <div className="rounded-xl bg-slate-50 p-4 text-sm">
-              <p className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">Tính phạt tự động</p>
+              <p className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">Tính phạt tự động (đã trừ Lễ/Tết)</p>
+              {pen.lecturerLate && (
+                <p className="mb-2 rounded-lg bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
+                  Giảng viên trả trễ {pen.overdueDays} ngày — hệ thống ghi nhận vào danh sách vi phạm định kỳ (không phạt tiền mặt).
+                </p>
+              )}
               {pen.items.length ? (
                 <ul className="space-y-1.5">
                   {pen.items.map((i) => (
@@ -325,9 +398,8 @@ function ReturnTab() {
 
 /* ------------------------------ PHẠT ------------------------------ */
 function PenaltyTab() {
-  const { penalties, users, books, actions, run } = useLibrary();
-  const list = [...penalties].sort((a, b) => Number(a.paid) - Number(b.paid) || b.createdAt - a.createdAt);
-  if (!list.length) return <EmptyState icon={Banknote} title="Chưa có phiếu phạt nào" />;
+  const { penalties, actions, run } = useLibrary();
+  if (!penalties.length) return <EmptyState icon={Banknote} title="Chưa có phiếu phạt nào" />;
   return (
     <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
       <table className="w-full text-sm">
@@ -342,33 +414,41 @@ function PenaltyTab() {
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
-          {list.map((p) => {
-            const u = users.find((x) => x.id === p.userId);
-            return (
-              <tr key={p.id}>
-                <td className="px-4 py-3 font-mono text-xs font-bold">{p.id}</td>
-                <td className="px-4 py-3">
-                  <p className="font-semibold">{u?.name}</p>
-                  <p className="text-xs text-slate-500">{u?.code}</p>
-                </td>
-                <td className="px-4 py-3">
-                  <p>{books.find((b) => b.id === p.bookId)?.title}</p>
-                  <p className="text-xs text-slate-500">{p.reason}</p>
-                </td>
-                <td className="px-4 py-3 text-right font-bold">{formatVND(p.amount)}</td>
-                <td className="px-4 py-3">
-                  <Pill className={p.paid ? "bg-emerald-50 text-emerald-700 ring-emerald-200" : "bg-rose-50 text-rose-700 ring-rose-200"}>{p.paid ? `Đã thu ${formatDateTime(p.paidAt)}` : "Chưa thu"}</Pill>
-                </td>
-                <td className="px-4 py-3 text-right">
+          {penalties.map((p) => (
+            <tr key={p.id}>
+              <td className="px-4 py-3 font-mono text-xs font-bold">{p.id}</td>
+              <td className="px-4 py-3">
+                <p className="font-semibold">{p.userName}</p>
+                <p className="text-xs text-slate-500">{p.userCode}</p>
+              </td>
+              <td className="px-4 py-3">
+                <p>{p.bookTitle}</p>
+                <p className="text-xs text-slate-500">{p.reason}</p>
+              </td>
+              <td className="px-4 py-3 text-right font-bold">{formatVND(p.amount)}</td>
+              <td className="px-4 py-3">
+                <Pill className={p.paid ? "bg-emerald-50 text-emerald-700 ring-emerald-200" : "bg-rose-50 text-rose-700 ring-rose-200"}>
+                  {p.paid ? `Đã thu ${formatDateTime(p.paidAt)}` : "Chưa thu"}
+                </Pill>
+              </td>
+              <td className="px-4 py-3 text-right">
+                <div className="flex justify-end gap-2">
+                  <button
+                    onClick={() => run(actions.downloadFile(`/circulation/receipt/penalty/${p.id}`, `bien-lai-${p.id}.pdf`, true))}
+                    className={`${btnSecondary} !px-2.5 !py-1.5 !text-xs`}
+                    title="In biên lai thu phạt PDF"
+                  >
+                    <Printer size={13} /> Biên lai
+                  </button>
                   {!p.paid && (
                     <button onClick={() => run(actions.payPenalty(p.id))} className={`${btnPrimary} !px-3 !py-1.5 !text-xs`}>
                       Thu tiền
                     </button>
                   )}
-                </td>
-              </tr>
-            );
-          })}
+                </div>
+              </td>
+            </tr>
+          ))}
         </tbody>
       </table>
     </div>

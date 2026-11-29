@@ -1,0 +1,294 @@
+import { useState } from "react";
+import { BookMarked, BookOpen, Eye, EyeOff, Pencil, Plus, QrCode, Save, Search, Trash2 } from "lucide-react";
+import { QrLabelsModal } from "../../components/BookExtraModals";
+import { EmptyState, Modal, PageHeader, Pill } from "../../components/ui";
+import { useLibrary } from "../../context/libraryContext";
+import { ACCESS_META, formatVND } from "../../utils/helpers";
+import { btnPrimary, btnSecondary, COPY_STATUS_STYLE, inputCls, labelCls } from "../../utils/styles";
+
+/** Quản lý kho sách (sửa thông tin, thêm/đổi trạng thái bản sao, xóa đầu sách). */
+export default function BooksManagePage({ onRead }) {
+  const { books, categories, shelves, actions, run } = useLibrary();
+  const [q, setQ] = useState("");
+  const [editing, setEditing] = useState(null);
+  const [copiesBook, setCopiesBook] = useState(null);
+
+  const list = books.filter((b) => `${b.code} ${b.title} ${b.author}`.toLowerCase().includes(q.toLowerCase()));
+  const catName = (id) => categories.find((c) => c.id === id)?.name || "—";
+
+  return (
+    <div className="p-8">
+      <PageHeader title="Quản lý sách" subtitle={`${books.length} đầu sách trong cơ sở dữ liệu. Thêm sách mới ở mục Biên mục AI.`} />
+      <div className="relative mb-4 max-w-md">
+        <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Tìm theo mã, nhan đề, tác giả…" className={`${inputCls} !pl-10`} />
+      </div>
+
+      {list.length ? (
+        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <table className="w-full text-sm">
+            <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+              <tr>
+                <th className="px-4 py-3">Sách</th>
+                <th className="px-4 py-3">Chuyên ngành / Kệ</th>
+                <th className="px-4 py-3">Bản giấy</th>
+                <th className="px-4 py-3">Bản số</th>
+                <th className="px-4 py-3 text-right">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {list.map((b) => (
+                <tr key={b.id}>
+                  <td className="px-4 py-3">
+                    <div className="flex items-center gap-2">
+                      <p className="font-semibold text-slate-900">{b.title}</p>
+                      {!b.isVisible && <Pill className="bg-slate-100 text-slate-500 ring-slate-200">Đang ẩn</Pill>}
+                    </div>
+                    <p className="text-xs text-slate-500">
+                      {b.code} · {[b.author, b.year].filter(Boolean).join(" · ")}
+                    </p>
+                  </td>
+                  <td className="px-4 py-3 text-xs text-slate-600">
+                    <p>{catName(b.categoryId)}</p>
+                    <p className="text-slate-400">{b.shelfLabel}</p>
+                  </td>
+                  <td className="px-4 py-3 text-xs">
+                    {b.counts.total > 0 ? (
+                      <button onClick={() => setCopiesBook(b.id)} className="font-semibold text-blue-700 hover:underline">
+                        {b.counts.available}/{b.counts.total} có sẵn · {formatVND(b.price)}
+                      </button>
+                    ) : (
+                      <button onClick={() => setCopiesBook(b.id)} className="text-slate-400 hover:text-blue-700">
+                        + Thêm bản giấy
+                      </button>
+                    )}
+                  </td>
+                  <td className="px-4 py-3">
+                    {b.hasDigital ? (
+                      <button onClick={() => onRead(b)} className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline">
+                        <BookOpen size={13} /> {(ACCESS_META[b.access] || ACCESS_META.internal).short}
+                      </button>
+                    ) : (
+                      <span className="text-xs text-slate-400">—</span>
+                    )}
+                  </td>
+                  <td className="px-4 py-3 text-right">
+                    <button
+                      title={b.isVisible ? "Ẩn tài liệu khỏi độc giả" : "Hiển thị lại cho độc giả"}
+                      onClick={() => run(actions.toggleBookVisibility(b.id))}
+                      className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"
+                    >
+                      {b.isVisible ? <Eye size={16} /> : <EyeOff size={16} />}
+                    </button>
+                    <button title="Sửa" onClick={() => setEditing(b)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100">
+                      <Pencil size={16} />
+                    </button>
+                    <button
+                      title="Xóa"
+                      onClick={() => window.confirm(`Xóa "${b.title}"?`) && run(actions.deleteBook(b.id))}
+                      className="rounded-lg p-2 text-rose-500 hover:bg-rose-50"
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <EmptyState icon={BookMarked} title="Chưa có sách nào" hint="Vào Biên mục AI để thêm tài liệu đầu tiên." />
+      )}
+
+      {editing && <EditBookModal book={editing} categories={categories} shelves={shelves} onClose={() => setEditing(null)} />}
+      {copiesBook && <CopiesModal book={books.find((b) => b.id === copiesBook)} onClose={() => setCopiesBook(null)} />}
+    </div>
+  );
+}
+
+function EditBookModal({ book, categories, shelves, onClose }) {
+  const { actions, run } = useLibrary();
+  const [f, setF] = useState({
+    title: book.title,
+    author: book.author || "",
+    year: book.year ? String(book.year) : "",
+    summary: book.summary || "",
+    categoryId: book.categoryId || "",
+    shelfId: book.shelfId || "",
+    price: book.price || 0,
+    access: book.access || "internal",
+  });
+  const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
+  const save = async () => {
+    const r = await run(
+      actions.updateBook(book.id, {
+        title: f.title,
+        author: f.author,
+        year: f.year ? Number(f.year) : null,
+        summary: f.summary,
+        categoryId: f.categoryId ? Number(f.categoryId) : null,
+        shelfId: f.shelfId ? Number(f.shelfId) : null,
+        price: Number(f.price) || 0,
+        access: book.hasDigital ? f.access : null,
+      }),
+    );
+    if (r.ok) {
+      run({ ok: true, message: "Đã cập nhật sách." });
+      onClose();
+    }
+  };
+  return (
+    <Modal
+      title="Sửa thông tin sách"
+      onClose={onClose}
+      footer={
+        <>
+          <button onClick={onClose} className={btnSecondary}>
+            Hủy
+          </button>
+          <button onClick={save} className={btnPrimary}>
+            <Save size={16} /> Lưu
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <div>
+          <label className={labelCls}>Nhan đề</label>
+          <input value={f.title} onChange={(e) => set("title", e.target.value)} className={inputCls} />
+        </div>
+        <div className="grid grid-cols-3 gap-4">
+          <div className="col-span-2">
+            <label className={labelCls}>Tác giả</label>
+            <input value={f.author} onChange={(e) => set("author", e.target.value)} className={inputCls} />
+          </div>
+          <div>
+            <label className={labelCls}>Năm</label>
+            <input type="number" value={f.year} onChange={(e) => set("year", e.target.value)} className={inputCls} />
+          </div>
+        </div>
+        <div>
+          <label className={labelCls}>Tóm tắt</label>
+          <textarea rows={3} value={f.summary} onChange={(e) => set("summary", e.target.value)} className={inputCls} />
+        </div>
+        <div className="grid grid-cols-2 gap-4">
+          <div>
+            <label className={labelCls}>Chuyên ngành</label>
+            <select value={f.categoryId} onChange={(e) => set("categoryId", e.target.value)} className={inputCls}>
+              <option value="">—</option>
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className={labelCls}>Vị trí kệ</label>
+            <select value={f.shelfId} onChange={(e) => set("shelfId", e.target.value)} className={inputCls}>
+              <option value="">—</option>
+              {shelves.map((s) => (
+                <option key={s.id} value={s.id}>
+                  Tầng {s.floor} - Kệ {s.code}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-4">
+          <div>
+            <label className={labelCls}>Giá bìa (đ)</label>
+            <input type="number" min={0} value={f.price} onChange={(e) => set("price", e.target.value)} className={inputCls} />
+          </div>
+          {book.hasDigital && (
+            <div>
+              <label className={labelCls}>Truy cập bản số</label>
+              <select value={f.access} onChange={(e) => set("access", e.target.value)} className={inputCls}>
+                <option value="public">Công khai nội bộ (đọc toàn văn & cho tải)</option>
+                <option value="restricted">Hạn chế (chỉ xem trước 10 trang đầu)</option>
+                <option value="internal">Lưu hành nội bộ tại chỗ (chặn tải)</option>
+              </select>
+            </div>
+          )}
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function CopiesModal({ book, onClose }) {
+  const { actions, run } = useLibrary();
+  const [raw, setRaw] = useState("");
+  const [qrOpen, setQrOpen] = useState(false);
+  if (!book) return null;
+  const add = async (e) => {
+    e.preventDefault();
+    const list = raw
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (!list.length) return;
+    const r = await run(actions.addCopies(book.id, list));
+    if (r.ok) {
+      run({ ok: true, message: `Đã thêm ${list.length} bản sao.` });
+      setRaw("");
+    }
+  };
+  return (
+    <>
+      <Modal
+        title={`Bản sao sách: ${book.title}`}
+        onClose={onClose}
+        footer={
+          <>
+            {(book.copies || []).length > 0 && (
+              <button onClick={() => setQrOpen(true)} className={btnPrimary}>
+                <QrCode size={16} /> Tạo & In tem QR
+              </button>
+            )}
+            <button onClick={onClose} className={btnSecondary}>
+              Đóng
+            </button>
+          </>
+        }
+      >
+      <form onSubmit={add} className="mb-4 flex gap-2">
+        <input value={raw} onChange={(e) => setRaw(e.target.value)} placeholder="Mã cá biệt, cách nhau bằng dấu phẩy (VD: TV-010-01, TV-010-02)" className={inputCls} />
+        <button type="submit" className={btnPrimary}>
+          <Plus size={16} /> Thêm
+        </button>
+      </form>
+      <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+        {(book.copies || []).map((c) => {
+          const busy = c.status === "RESERVED" || c.status === "BORROWED";
+          return (
+            <div key={c.id} className="flex items-center gap-3 px-4 py-2.5 text-sm">
+              <span className="flex-1 font-mono font-bold text-slate-800">{c.barcode}</span>
+              {busy ? (
+                <Pill className={COPY_STATUS_STYLE[c.status]}>{c.status}</Pill>
+              ) : (
+                <select
+                  value={c.status}
+                  onChange={(e) => run(actions.setCopyStatus(c.id, e.target.value))}
+                  className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset outline-none ${COPY_STATUS_STYLE[c.status]}`}
+                >
+                  <option value="AVAILABLE">AVAILABLE</option>
+                  <option value="DAMAGED">DAMAGED</option>
+                  <option value="LOST">LOST</option>
+                </select>
+              )}
+              {!busy && (
+                <button onClick={() => run(actions.deleteCopy(c.id))} className="rounded p-1 text-rose-500 hover:bg-rose-50" title="Xóa bản sao">
+                  <Trash2 size={15} />
+                </button>
+              )}
+            </div>
+          );
+        })}
+        {!(book.copies || []).length && <p className="p-4 text-center text-xs text-slate-400">Chưa có bản giấy nào.</p>}
+      </div>
+    </Modal>
+    {qrOpen && <QrLabelsModal book={book} onClose={() => setQrOpen(false)} />}
+    </>
+  );
+}

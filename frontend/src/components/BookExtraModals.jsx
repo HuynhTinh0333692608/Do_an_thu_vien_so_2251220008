@@ -1,0 +1,271 @@
+import { useEffect, useState } from "react";
+import { Check, Clock, Copy, LoaderCircle, Printer, Sparkles, Star } from "lucide-react";
+import QRCode from "qrcode";
+import { Modal } from "./ui";
+import { useLibrary } from "../context/libraryContext";
+import { formatDateTime } from "../utils/helpers";
+import { btnPrimary, btnSecondary, inputCls, labelCls } from "../utils/styles";
+
+/* ---------- 1. Tạo trích dẫn học thuật tự động (APA / IEEE / Harvard) ---------- */
+function buildCitations(book) {
+  const author = book.author?.trim() || "Khuyết danh";
+  const year = book.year || "n.d.";
+  const title = book.title;
+  return [
+    { id: "APA", label: "APA 7th", text: `${author} (${year}). ${title}. Thư viện Số AI.` },
+    { id: "IEEE", label: "IEEE", text: `${author}, "${title}," Thư viện Số AI, ${year}.` },
+    { id: "Harvard", label: "Harvard", text: `${author} (${year}) '${title}', Thư viện Số AI.` },
+  ];
+}
+
+export function CitationModal({ book, onClose }) {
+  const [copied, setCopied] = useState("");
+  const list = buildCitations(book);
+  const copy = async (id, text) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(id);
+      setTimeout(() => setCopied(""), 2000);
+    } catch {
+      /* ignore */
+    }
+  };
+  return (
+    <Modal
+      title="Trích dẫn học thuật tự động (Auto Citation)"
+      onClose={onClose}
+      footer={
+        <button onClick={onClose} className={btnSecondary}>
+          Đóng
+        </button>
+      }
+    >
+      <div className="space-y-4">
+        <p className="text-xs text-slate-500">Sao chép nhanh định dạng chuẩn từ Metadata cho khóa luận / báo cáo khoa học:</p>
+        {list.map((c) => (
+          <div key={c.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+            <div className="mb-1.5 flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wide text-blue-700">{c.label}</span>
+              <button onClick={() => copy(c.id, c.text)} className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-blue-700">
+                {copied === c.id ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
+                {copied === c.id ? "Đã sao chép" : "Sao chép"}
+              </button>
+            </div>
+            <p className="font-mono text-xs leading-relaxed text-slate-800">{c.text}</p>
+          </div>
+        ))}
+      </div>
+    </Modal>
+  );
+}
+
+/* ---------- 2. Tóm tắt nhanh 3 ý chính (AI Quick Summary) ---------- */
+export function QuickSummaryModal({ book, onClose }) {
+  const { actions } = useLibrary();
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let ok = true;
+    actions.quickSummary(book.id).then((r) => {
+      if (!ok) return;
+      if (r.ok) setData(r.data);
+      setLoading(false);
+    });
+    return () => {
+      ok = false;
+    };
+  }, [actions, book.id]);
+
+  return (
+    <Modal
+      title={`AI Tóm tắt 3 ý chính: ${book.title}`}
+      onClose={onClose}
+      footer={
+        <button onClick={onClose} className={btnSecondary}>
+          Đóng
+        </button>
+      }
+    >
+      {loading ? (
+        <div className="flex items-center justify-center gap-2 py-10 text-sm text-slate-500">
+          <LoaderCircle size={18} className="animate-spin text-violet-600" /> AI đang tổng hợp 3 ý chính…
+        </div>
+      ) : data ? (
+        <div className="space-y-4">
+          <p className="flex items-center gap-2 text-xs text-slate-500">
+            <Clock size={14} /> Ước lượng đọc: <b>~{data.readMinutes} phút</b> ({data.wordCount.toLocaleString("vi-VN")} từ)
+          </p>
+          <ol className="space-y-3">
+            {data.bullets.map((b, i) => (
+              <li key={i} className="flex gap-3 rounded-xl border border-violet-100 bg-violet-50/60 p-3.5 text-sm leading-relaxed text-slate-800">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-violet-600 text-xs font-bold text-white">{i + 1}</span>
+                <span>{b}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      ) : (
+        <p className="text-sm text-slate-500">Không thể tạo tóm tắt cho tài liệu này.</p>
+      )}
+    </Modal>
+  );
+}
+
+/* ---------- 3. Đánh giá sao & Bình luận (Book Reviews) ---------- */
+export function ReviewsModal({ book, onClose }) {
+  const { actions, run } = useLibrary();
+  const [data, setData] = useState({ avg: 0, count: 0, items: [] });
+  const [rating, setRating] = useState(5);
+  const [comment, setComment] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const load = () => actions.getReviews(book.id).then((r) => r.ok && setData(r.data));
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [book.id]);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    const r = await run(actions.saveReview(book.id, rating, comment));
+    setSaving(false);
+    if (r.ok) {
+      setComment("");
+      load();
+    }
+  };
+
+  return (
+    <Modal
+      title={`Đánh giá: ${book.title}`}
+      onClose={onClose}
+      footer={
+        <button onClick={onClose} className={btnSecondary}>
+          Đóng
+        </button>
+      }
+    >
+      <div className="space-y-5">
+        <div className="flex items-center gap-3 rounded-xl bg-amber-50 p-4">
+          <span className="text-3xl font-extrabold text-amber-600">{data.avg || "—"}</span>
+          <div>
+            <div className="flex gap-0.5 text-amber-500">
+              {[1, 2, 3, 4, 5].map((n) => (
+                <Star key={n} size={16} className={n <= Math.round(data.avg) ? "fill-amber-400" : "text-amber-200"} />
+              ))}
+            </div>
+            <p className="text-xs text-amber-800">{data.count} lượt đánh giá</p>
+          </div>
+        </div>
+
+        <form onSubmit={submit} className="space-y-3 rounded-xl border border-slate-200 p-4">
+          <label className={labelCls}>Đánh giá của bạn</label>
+          <div className="flex gap-1">
+            {[1, 2, 3, 4, 5].map((n) => (
+              <button key={n} type="button" onClick={() => setRating(n)} className="p-1">
+                <Star size={22} className={n <= rating ? "fill-amber-400 text-amber-400" : "text-slate-300"} />
+              </button>
+            ))}
+          </div>
+          <textarea
+            rows={2}
+            value={comment}
+            onChange={(e) => setComment(e.target.value)}
+            placeholder="Chia sẻ nhận xét ngắn về giáo trình/tài liệu này…"
+            className={inputCls}
+          />
+          <button type="submit" disabled={saving} className={`${btnPrimary} !py-2 !text-xs`}>
+            <Sparkles size={14} /> Gửi đánh giá
+          </button>
+        </form>
+
+        <div className="max-h-60 space-y-2.5 overflow-y-auto">
+          {data.items.map((it) => (
+            <div key={it.id} className="rounded-xl border border-slate-100 bg-slate-50 p-3 text-sm">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-slate-800">
+                  {it.userName} <span className="text-xs font-normal text-slate-400">({it.userCode})</span>
+                </span>
+                <span className="flex items-center gap-0.5 text-xs font-bold text-amber-600">
+                  {it.rating} <Star size={12} className="fill-amber-400 text-amber-400" />
+                </span>
+              </div>
+              {it.comment && <p className="mt-1 text-xs text-slate-600">{it.comment}</p>}
+              <p className="mt-1 text-[11px] text-slate-400">{formatDateTime(it.at)}</p>
+            </div>
+          ))}
+          {!data.items.length && <p className="text-center text-xs text-slate-400">Chưa có đánh giá nào.</p>}
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/* ---------- 4. Tạo & In tem mã QR cá biệt (Barcode/QR Label Generator) ---------- */
+export function QrLabelsModal({ book, onClose }) {
+  const [items, setItems] = useState([]);
+
+  useEffect(() => {
+    let ok = true;
+    Promise.all(
+      (book.copies || []).map(async (c) => ({
+        barcode: c.barcode,
+        dataUrl: await QRCode.toDataURL(c.barcode, { width: 140, margin: 1 }),
+      })),
+    ).then((res) => ok && setItems(res));
+    return () => {
+      ok = false;
+    };
+  }, [book]);
+
+  const printLabels = () => {
+    const win = window.open("", "_blank", "width=800,height=600");
+    if (!win) return;
+    const cards = items
+      .map(
+        (it) => `<div style="border:1px dashed #64748b;padding:10px;text-align:center;width:180px;border-radius:8px;page-break-inside:avoid;">
+          <div style="font-size:10px;font-weight:700;color:#1d4ed8;margin-bottom:4px;">THƯ VIỆN SỐ AI</div>
+          <img src="${it.dataUrl}" style="width:120px;height:120px;" />
+          <div style="font-family:monospace;font-size:13px;font-weight:800;margin-top:4px;">${it.barcode}</div>
+          <div style="font-size:10px;color:#334155;margin-top:2px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;">${book.title}</div>
+          <div style="font-size:9px;color:#64748b;">${book.shelfLabel}</div>
+        </div>`,
+      )
+      .join("");
+    win.document.write(
+      `<html><head><title>In tem QR - ${book.title}</title></head><body style="font-family:sans-serif;padding:16px;"><div style="display:flex;flex-wrap:wrap;gap:12px;">${cards}</div><script>window.onload=()=>window.print()</script></body></html>`,
+    );
+    win.document.close();
+  };
+
+  return (
+    <Modal
+      title={`Tem QR mã cá biệt: ${book.title}`}
+      wide
+      onClose={onClose}
+      footer={
+        <>
+          <button onClick={onClose} className={btnSecondary}>
+            Đóng
+          </button>
+          <button disabled={!items.length} onClick={printLabels} className={btnPrimary}>
+            <Printer size={16} /> In trang tem ({items.length})
+          </button>
+        </>
+      }
+    >
+      <p className="mb-4 text-xs text-slate-500">Mã QR này có thể in dán lên gáy sách hoặc quét trực tiếp bằng chức năng Quét Webcam tại quầy Lưu thông.</p>
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+        {items.map((it) => (
+          <div key={it.barcode} className="flex flex-col items-center rounded-xl border border-dashed border-slate-300 bg-slate-50 p-3 text-center">
+            <img src={it.dataUrl} alt={it.barcode} className="h-28 w-28" />
+            <p className="mt-1 font-mono text-sm font-extrabold text-slate-900">{it.barcode}</p>
+            <p className="line-clamp-1 text-[11px] text-slate-500">{book.shelfLabel}</p>
+          </div>
+        ))}
+      </div>
+    </Modal>
+  );
+}

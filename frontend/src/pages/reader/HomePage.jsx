@@ -2,44 +2,34 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowLeftRight, Cpu, LoaderCircle, Search, Sparkles, TriangleAlert } from "lucide-react";
 import BookCard from "../../components/BookCard";
 import { EmptyState } from "../../components/ui";
-import { CATEGORIES } from "../../data/mockData";
 import { useLibrary } from "../../context/libraryContext";
-import { keywordSearch, semanticSearch } from "../../utils/search";
+import { categoryTone } from "../../utils/styles";
 
-const AI_EXAMPLES = [
-  "sách giúp máy tính học từ dữ liệu",
-  "cách bảo vệ hệ thống khỏi hacker",
-  "nền tảng về cung cầu và thị trường",
-  "luyện thi chứng chỉ tiếng Anh",
-];
+const AI_EXAMPLES = ["sách về trí tuệ nhân tạo và học máy", "cấu trúc dữ liệu và giải thuật", "kinh tế vi mô và thị trường", "luyện thi chứng chỉ tiếng Anh"];
 
-/** Trang chủ + thanh tìm kiếm (toggle: Từ khóa ↔ Ngữ nghĩa AI). */
+/** Trang chủ + thanh tìm kiếm (Từ khóa ↔ Ngữ nghĩa AI) + Snippet + Gợi ý cá nhân hóa. */
 export default function HomePage({ onOpenCatalog, onRead }) {
-  const { books, config, currentUser, actions } = useLibrary();
+  const { books, categories, recommendations, config, currentUser, actions, run } = useLibrary();
   const [query, setQuery] = useState("");
   const [mode, setMode] = useState("semantic");
   const [loading, setLoading] = useState(false);
-  const [result, setResult] = useState(null); // { q, mode, items:[{bookId,score}], ms }
-  const timer = useRef(null);
+  const [result, setResult] = useState(null);
+  const alive = useRef(true);
 
-  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
 
-  const doSearch = (q = query, m = mode) => {
+  const doSearch = async (q = query, m = mode) => {
     if (!q.trim()) return;
-    clearTimeout(timer.current);
     setLoading(true);
-    // Mô phỏng độ trễ: Embedding truy vấn -> Cosine trên ChromaDB
-    timer.current = setTimeout(() => {
-      const found = m === "semantic" ? semanticSearch(books, q, config.confidenceThreshold) : keywordSearch(books, q);
-      setResult({
-        q,
-        mode: m,
-        items: found.map((f) => ({ bookId: f.book.id, score: f.score })),
-        ms: m === "semantic" ? 40 + Math.floor(Math.random() * 60) : 5 + Math.floor(Math.random() * 15),
-      });
-      actions.logSearch(q, m, found.length);
-      setLoading(false);
-    }, m === "semantic" ? 800 : 250);
+    const res = await run(actions.search(q.trim(), m));
+    if (!alive.current) return;
+    if (res.ok) setResult({ q: q.trim(), mode: m, items: res.data.items, ms: res.data.ms });
+    setLoading(false);
   };
 
   const submit = (e) => {
@@ -54,6 +44,8 @@ export default function HomePage({ onOpenCatalog, onRead }) {
   };
 
   const featured = books.slice(0, 4);
+  const shown = result ? result.items.map((it) => ({ ...it, book: books.find((b) => b.id === it.bookId) })).filter((it) => it.book) : [];
+  const recBooks = recommendations.map((r) => ({ ...r, book: books.find((b) => b.id === r.bookId) })).filter((r) => r.book);
 
   return (
     <div>
@@ -65,7 +57,7 @@ export default function HomePage({ onOpenCatalog, onRead }) {
             <Sparkles size={14} className="text-amber-300" /> Thư viện số & truyền thống tích hợp AI
           </p>
           <h1 className="animate-fade-up text-3xl font-extrabold tracking-tight sm:text-4xl">
-            Xin chào, {currentUser.name.split(" ").slice(-1)[0]}! Bạn muốn tìm tri thức gì hôm nay?
+            Xin chào, {currentUser.name.trim().split(" ").slice(-1)[0]}! Bạn muốn tìm tri thức gì hôm nay?
           </h1>
 
           <form onSubmit={submit} className="mx-auto mt-8 max-w-2xl">
@@ -92,7 +84,7 @@ export default function HomePage({ onOpenCatalog, onRead }) {
               <input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder={mode === "semantic" ? "Mô tả điều bạn cần, ví dụ: sách giúp máy tính học từ dữ liệu…" : "Nhập nhan đề, tác giả, năm xuất bản…"}
+                placeholder={mode === "semantic" ? "Mô tả nội dung bạn cần, ví dụ: sách về trí tuệ nhân tạo và học máy…" : "Nhập nhan đề, tác giả, năm xuất bản…"}
                 className="flex-1 px-5 py-4 text-base text-slate-900 outline-none placeholder:text-slate-400"
               />
               <button
@@ -125,9 +117,8 @@ export default function HomePage({ onOpenCatalog, onRead }) {
         {loading && (
           <div className="mb-8 rounded-2xl border border-violet-200 bg-violet-50 p-5 text-sm text-violet-800">
             <p className="flex items-center gap-2 font-semibold">
-              <Cpu size={16} /> AI Pipeline đang xử lý…
+              <Cpu size={16} /> Đang tìm kiếm…
             </p>
-            <p className="mt-1 text-xs">Mã hóa câu truy vấn thành vector (Text Embedding) → tính Cosine Similarity trên ChromaDB.</p>
           </div>
         )}
 
@@ -135,12 +126,12 @@ export default function HomePage({ onOpenCatalog, onRead }) {
           <section className="mb-12">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-lg font-bold text-slate-900">
-                {result.items.length} kết quả cho “{result.q}”
+                {shown.length} kết quả cho “{result.q}”
               </h2>
               <p className="flex items-center gap-2 text-xs text-slate-500">
                 {result.mode === "semantic" ? (
                   <>
-                    <Sparkles size={13} className="text-violet-600" /> Tìm kiếm ngữ nghĩa · Cosine ≥ {config.confidenceThreshold} ·{" "}
+                    <Sparkles size={13} className="text-violet-600" /> Tìm kiếm ngữ nghĩa · Cosine ≥ {config.semanticMinScore} ·{" "}
                   </>
                 ) : (
                   <>
@@ -150,52 +141,73 @@ export default function HomePage({ onOpenCatalog, onRead }) {
                 {result.ms} ms
               </p>
             </div>
-            {result.items.length ? (
+            {shown.length ? (
               <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                {result.items.map((it) => (
-                  <BookCard key={it.bookId} book={books.find((b) => b.id === it.bookId)} score={it.score} onRead={onRead} />
+                {shown.map((it) => (
+                  <BookCard key={it.bookId} book={it.book} score={it.score} snippet={it.snippet} onRead={onRead} />
                 ))}
               </div>
             ) : (
               <EmptyState
                 icon={TriangleAlert}
                 title="Không tìm thấy tài liệu phù hợp"
-                hint={result.mode === "keyword" ? "Thử chuyển sang chế độ Ngữ nghĩa AI để mở rộng tìm kiếm." : "Thử mô tả theo cách khác hoặc giảm ngưỡng Confidence trong cấu hình Admin."}
+                hint={result.mode === "keyword" ? "Thử chuyển sang chế độ Ngữ nghĩa AI để mở rộng tìm kiếm." : "Thử mô tả theo cách khác với các từ khóa chính của nội dung."}
               />
             )}
           </section>
         ) : (
           !loading && (
             <>
-              <section className="mb-12">
-                <h2 className="mb-4 text-lg font-bold text-slate-900">Khám phá theo chuyên ngành</h2>
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-                  {CATEGORIES.map((c) => (
-                    <button
-                      key={c.id}
-                      onClick={() => onOpenCatalog(c.id)}
-                      className={`rounded-2xl p-4 text-left text-sm font-bold ring-1 ring-inset transition hover:-translate-y-0.5 hover:shadow-md ${c.tone}`}
-                    >
-                      {c.name}
-                      <span className="mt-1 block text-xs font-medium opacity-70">
-                        {books.filter((b) => b.categoryId === c.id).length} tài liệu
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </section>
+              {recBooks.length > 0 && (
+                <section className="mb-12">
+                  <div className="mb-4 flex items-center gap-2">
+                    <Sparkles size={18} className="text-violet-600" />
+                    <h2 className="text-lg font-bold text-slate-900">Gợi ý học liệu dành cho bạn</h2>
+                  </div>
+                  <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                    {recBooks.map((r) => (
+                      <BookCard key={r.bookId} book={r.book} reason={r.reason} onRead={onRead} />
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {categories.length > 0 && onOpenCatalog && (
+                <section className="mb-12">
+                  <h2 className="mb-4 text-lg font-bold text-slate-900">Khám phá theo chuyên ngành</h2>
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                    {categories.map((c) => (
+                      <button
+                        key={c.id}
+                        onClick={() => onOpenCatalog(c.id)}
+                        className={`rounded-2xl p-4 text-left text-sm font-bold ring-1 ring-inset transition hover:-translate-y-0.5 hover:shadow-md ${categoryTone(c.id)}`}
+                      >
+                        {c.name}
+                        <span className="mt-1 block text-xs font-medium opacity-70">{books.filter((b) => b.categoryId === c.id).length} tài liệu</span>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
+
               <section>
                 <div className="mb-4 flex items-center justify-between">
-                  <h2 className="text-lg font-bold text-slate-900">Sách nổi bật</h2>
-                  <button onClick={() => onOpenCatalog(null)} className="text-sm font-semibold text-blue-700 hover:underline">
-                    Xem tất cả →
-                  </button>
+                  <h2 className="text-lg font-bold text-slate-900">Mới cập nhật</h2>
+                  {onOpenCatalog && (
+                    <button onClick={() => onOpenCatalog(null)} className="text-sm font-semibold text-blue-700 hover:underline">
+                      Xem tất cả →
+                    </button>
+                  )}
                 </div>
-                <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                  {featured.map((b) => (
-                    <BookCard key={b.id} book={b} onRead={onRead} />
-                  ))}
-                </div>
+                {featured.length ? (
+                  <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                    {featured.map((b) => (
+                      <BookCard key={b.id} book={b} onRead={onRead} />
+                    ))}
+                  </div>
+                ) : (
+                  <EmptyState icon={Search} title="Thư viện chưa có tài liệu nào" hint="Thủ thư sẽ biên mục và xuất bản tài liệu trong phân hệ Biên mục AI." />
+                )}
               </section>
             </>
           )

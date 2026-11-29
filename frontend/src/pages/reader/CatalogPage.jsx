@@ -2,9 +2,8 @@ import { useMemo, useState } from "react";
 import { BookOpen, FileText, LibraryBig, Search, SearchX } from "lucide-react";
 import BookCard from "../../components/BookCard";
 import { EmptyState, PageHeader } from "../../components/ui";
-import { CATEGORIES } from "../../data/mockData";
 import { useLibrary } from "../../context/libraryContext";
-import { keywordSearch } from "../../utils/search";
+import { norm } from "../../utils/helpers";
 import { inputCls } from "../../utils/styles";
 
 const TYPES = [
@@ -15,20 +14,27 @@ const TYPES = [
 
 /** Danh sách khám phá sách + bộ lọc (Sách giấy / Tài liệu số). */
 export default function CatalogPage({ initialCategory, onRead }) {
-  const { books } = useLibrary();
+  const { books, categories } = useLibrary();
   const [type, setType] = useState("all");
   const [category, setCategory] = useState(initialCategory || "all");
   const [q, setQ] = useState("");
   const [onlyAvailable, setOnlyAvailable] = useState(false);
 
   const list = useMemo(() => {
-    let items = keywordSearch(books, q).map((r) => r.book);
-    if (category !== "all") items = items.filter((b) => b.categoryId === category);
-    if (type === "physical") items = items.filter((b) => b.copies.length > 0);
-    if (type === "digital") items = items.filter((b) => b.hasDigital);
-    if (onlyAvailable) items = items.filter((b) => b.copies.some((c) => c.status === "AVAILABLE"));
-    return items;
-  }, [books, q, category, type, onlyAvailable]);
+    const tokens = norm(q).split(/\s+/).filter(Boolean);
+    const catName = (id) => categories.find((c) => c.id === id)?.name || "";
+    return books.filter((b) => {
+      if (category !== "all" && b.categoryId !== category) return false;
+      if (type === "physical" && b.counts.total === 0) return false;
+      if (type === "digital" && !b.hasDigital) return false;
+      if (onlyAvailable && b.counts.available === 0) return false;
+      if (tokens.length) {
+        const hay = norm(`${b.title} ${b.author} ${b.year || ""} ${catName(b.categoryId)}`);
+        if (!tokens.every((t) => hay.includes(t))) return false;
+      }
+      return true;
+    });
+  }, [books, categories, q, category, type, onlyAvailable]);
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-8">
@@ -57,7 +63,7 @@ export default function CatalogPage({ initialCategory, onRead }) {
           </label>
         </div>
         <div className="flex flex-wrap gap-2">
-          {[{ id: "all", name: "Tất cả chuyên ngành" }, ...CATEGORIES].map((c) => (
+          {[{ id: "all", name: "Tất cả chuyên ngành" }, ...categories].map((c) => (
             <button
               key={c.id}
               onClick={() => setCategory(c.id)}
@@ -78,7 +84,7 @@ export default function CatalogPage({ initialCategory, onRead }) {
           ))}
         </div>
       ) : (
-        <EmptyState icon={SearchX} title="Không có tài liệu nào" hint="Thử thay đổi bộ lọc hoặc từ khóa." />
+        <EmptyState icon={SearchX} title="Không có tài liệu nào" hint={books.length ? "Thử thay đổi bộ lọc hoặc từ khóa." : "Thư viện chưa có tài liệu nào."} />
       )}
     </div>
   );

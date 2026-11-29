@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { DAY, HOUR } from "../data/mockData";
 
-export const formatVND = (n) =>
-  `${new Intl.NumberFormat("vi-VN").format(Math.round(n || 0))}đ`;
+export const HOUR = 3600000;
+export const DAY = 86400000;
+
+export const formatVND = (n) => `${new Intl.NumberFormat("vi-VN").format(Math.round(n || 0))}đ`;
 
 export const formatDate = (ts) => (ts ? new Date(ts).toLocaleDateString("vi-VN") : "—");
 
@@ -27,7 +28,6 @@ export function formatCountdown(ms) {
   return `${pad(h)}:${pad(m)}:${pad(s)}`;
 }
 
-/** Hook trả về thời điểm hiện tại, cập nhật theo chu kỳ (dùng cho đồng hồ đếm ngược). */
 export function useNow(interval = 1000) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -37,7 +37,6 @@ export function useNow(interval = 1000) {
   return now;
 }
 
-/** Bỏ dấu tiếng Việt + chữ thường. */
 export const norm = (s) =>
   (s || "")
     .normalize("NFD")
@@ -46,53 +45,66 @@ export const norm = (s) =>
     .replace(/Đ/g, "d")
     .toLowerCase();
 
-/** Hạn mức mượn theo loại độc giả: SV 2 cuốn/10 ngày, GV 3 cuốn/15 ngày. */
 export function readerLimits(user, config) {
-  if (user?.type === "lecturer") return { limit: config.lecturerLimit, days: config.lecturerDays };
-  return { limit: config.studentLimit, days: config.studentDays };
-}
-
-export function shelfLabel(book, shelves) {
-  if (!book.shelfCode) return "Kho số (không có bản giấy)";
-  const s = shelves.find((x) => x.code === book.shelfCode);
-  return s ? `Tầng ${s.floor} - Kệ ${s.code}` : `Kệ ${book.shelfCode}`;
-}
-
-export function countCopies(book) {
-  const total = book.copies.length;
-  const c = (st) => book.copies.filter((x) => x.status === st).length;
-  return { total, available: c("AVAILABLE"), reserved: c("RESERVED"), borrowed: c("BORROWED") };
+  if (user?.type === "lecturer") {
+    return { limit: config.lecturerLimit, days: config.lecturerDays, renewDays: config.lecturerRenewDays };
+  }
+  return { limit: config.studentLimit, days: config.studentDays, renewDays: config.studentRenewDays };
 }
 
 export const isActiveBorrow = (b) => b.status === "BORROWED" || b.status === "OVERDUE";
 
 export const CONDITION_OPTIONS = [
   { id: "ok", label: "Bình thường", hint: "Sách nguyên vẹn" },
-  { id: "damaged", label: "Hư hỏng", hint: "Đền theo % giá bìa" },
+  { id: "damaged", label: "Hư hỏng / rách trang", hint: "Đền % giá bìa hoặc phí tái tạo" },
   { id: "lost-cash", label: "Mất sách – đền tiền", hint: "Đền 2× giá bìa" },
   { id: "lost-replace", label: "Mất sách – đền sách mới", hint: "Sách mới + 20.000đ" },
 ];
 
-/** Tính phạt tự động: trễ hạn 2.000đ/ngày; mất sách 2× giá bìa hoặc sách mới + 20.000đ. */
-export function calcPenalty({ borrow, book, condition, config, now }) {
+export const ACCESS_META = {
+  public: { label: "Công khai nội bộ", short: "Công khai nội bộ", cls: "bg-emerald-50 text-emerald-700 ring-emerald-200", desc: "Đọc toàn văn có Watermark & cho phép tải" },
+  restricted: { label: "Hạn chế (10 trang đầu)", short: "Hạn chế", cls: "bg-sky-50 text-sky-700 ring-sky-200", desc: "Chỉ xem trước 10 trang đầu có Watermark" },
+  internal: { label: "Lưu hành nội bộ tại chỗ", short: "Nội bộ tại chỗ", cls: "bg-amber-50 text-amber-700 ring-amber-200", desc: "Đọc toàn văn trực tuyến có Watermark, chặn tải" },
+};
+
+/** Xem trước tiền phạt có trừ ngày Lễ/Tết (Backend vẫn là nơi tính chính thức). */
+export function calcPenalty({ borrow, condition, config, now, holidays = [], damageFee = null }) {
   const items = [];
-  const overdueDays = now > borrow.dueAt ? Math.ceil((now - borrow.dueAt) / DAY) : 0;
-  if (overdueDays > 0) {
+  const price = borrow.bookPrice || 0;
+  const holidaySet = new Set(holidays.map((h) => h.date));
+  let overdueDays = 0;
+  let excluded = 0;
+  if (now > borrow.dueAt) {
+    const raw = Math.ceil((now - borrow.dueAt) / DAY);
+    for (let i = 1; i <= raw; i += 1) {
+      const d = new Date(borrow.dueAt + i * DAY).toISOString().slice(0, 10);
+      if (holidaySet.has(d)) excluded += 1;
+    }
+    overdueDays = Math.max(0, raw - excluded);
+  }
+  const lecturerLate = overdueDays > 0 && borrow.userType === "lecturer";
+  if (overdueDays > 0 && !lecturerLate) {
+    const note = excluded ? ` (trừ ${excluded} ngày lễ)` : "";
     items.push({
-      label: `Trả trễ ${overdueDays} ngày × ${new Intl.NumberFormat("vi-VN").format(config.lateFeePerDay)}đ`,
+      label: `Trả trễ ${overdueDays} ngày${note} × ${new Intl.NumberFormat("vi-VN").format(config.lateFeePerDay)}đ`,
       amount: overdueDays * config.lateFeePerDay,
     });
   }
   if (condition === "damaged") {
-    items.push({
-      label: `Hư hỏng (${config.damagedPercent}% giá bìa ${formatVND(book.price)})`,
-      amount: Math.round((book.price * config.damagedPercent) / 100),
-    });
+    const custom = Number(damageFee);
+    if (custom > 0) {
+      items.push({ label: `Rách/hỏng trang – chi phí tái tạo`, amount: custom });
+    } else {
+      items.push({
+        label: `Hư hỏng (${config.damagedPercent}% giá bìa ${formatVND(price)})`,
+        amount: Math.round((price * config.damagedPercent) / 100),
+      });
+    }
   }
   if (condition === "lost-cash") {
     items.push({
-      label: `Mất sách – đền ${config.lostMultiplier}× giá bìa (${formatVND(book.price)})`,
-      amount: book.price * config.lostMultiplier,
+      label: `Mất sách – đền ${config.lostMultiplier}× giá bìa (${formatVND(price)})`,
+      amount: Math.round(price * config.lostMultiplier),
     });
   }
   if (condition === "lost-replace") {
@@ -101,5 +113,5 @@ export function calcPenalty({ borrow, book, condition, config, now }) {
       amount: config.lostReplaceFee,
     });
   }
-  return { items, overdueDays, total: items.reduce((s, i) => s + i.amount, 0) };
+  return { items, overdueDays, excluded, lecturerLate, total: items.reduce((s, i) => s + i.amount, 0) };
 }

@@ -1,0 +1,16 @@
+fastapi>=0.115
+uvicorn[standard]>=0.30
+sqlalchemy>=2.0
+pymysql>=1.1
+cryptography>=42
+pyjwt>=2.8
+bcrypt>=4.1
+python-multipart>=0.0.9
+python-dotenv>=1.0
+pymupdf>=1.24
+python-docx>=1.1
+pillow>=10.0
+# OCR áº£nh bĂ¬a/má»¥c lá»¥c (tĂ¹y chá»n â€“ cáº§n cĂ i thĂªm chÆ°Æ¡ng trĂ¬nh Tesseract OCR trĂªn mĂ¡y):
+pytesseract>=0.3.10
+# Cháº¡y kiá»ƒm thá»­:
+httpx>=0.27

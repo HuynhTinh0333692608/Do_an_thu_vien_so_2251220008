@@ -1,14 +1,17 @@
 import { useState } from "react";
-import { BookCopy, ChartColumn, ClipboardCheck, ScanText, Settings, Users } from "lucide-react";
+import { BookCopy, BookMarked, ChartColumn, ClipboardCheck, ScanText, ScrollText, Search, Settings, Users } from "lucide-react";
 import Header from "./components/Header";
 import PdfViewerModal from "./components/PdfViewerModal";
-import RoleSwitcherBar from "./components/RoleSwitcherBar";
 import Sidebar from "./components/Sidebar";
 import Toasts from "./components/Toasts";
+import AuthProvider from "./context/AuthProvider";
+import { useAuth } from "./context/authContext";
 import LibraryProvider from "./context/LibraryProvider";
 import { useLibrary } from "./context/libraryContext";
+import AuthPage from "./pages/AuthPage";
 import AdminDashboard from "./pages/admin/AdminDashboard";
 import AiCatalogPage from "./pages/librarian/AiCatalogPage";
+import BooksManagePage from "./pages/librarian/BooksManagePage";
 import CirculationPage from "./pages/librarian/CirculationPage";
 import CatalogPage from "./pages/reader/CatalogPage";
 import HomePage from "./pages/reader/HomePage";
@@ -29,7 +32,6 @@ function ReaderPortal() {
       <Header page={page} onNavigate={(p) => (p === "catalog" ? openCatalog(null) : setPage(p))} />
       <main>
         {page === "home" && <HomePage onOpenCatalog={openCatalog} onRead={setReading} />}
-        {/* key buộc CatalogPage khởi tạo lại bộ lọc khi chọn chuyên ngành mới */}
         {page === "catalog" && <CatalogPage key={category || "all"} initialCategory={category} onRead={setReading} />}
         {page === "my" && <MyLibraryPage onRead={setReading} />}
       </main>
@@ -40,23 +42,29 @@ function ReaderPortal() {
 
 function LibrarianWorkspace() {
   const { borrows, reservations } = useLibrary();
-  const [page, setPage] = useState("catalog");
+  const [page, setPage] = useState("circulation");
+  const [reading, setReading] = useState(null);
   const items = [
-    { id: "catalog", label: "Biên mục AI", icon: ScanText },
     {
       id: "circulation",
       label: "Mượn – Trả & Thu phạt",
       icon: ClipboardCheck,
-      badge: borrows.filter((b) => b.status === "OVERDUE").length + reservations.filter((r) => r.status === "ACTIVE").length,
+      badge: borrows.filter((b) => b.status === "OVERDUE").length + reservations.length,
     },
+    { id: "catalog", label: "Biên mục AI", icon: ScanText },
+    { id: "books", label: "Quản lý sách", icon: BookMarked },
+    { id: "search", label: "Tra cứu ngữ nghĩa AI", icon: Search },
   ];
   return (
     <div className="flex">
       <Sidebar title="Phân hệ Thủ thư" items={items} active={page} onSelect={setPage} />
       <main className="min-w-0 flex-1">
-        {page === "catalog" && <AiCatalogPage />}
         {page === "circulation" && <CirculationPage />}
+        {page === "catalog" && <AiCatalogPage />}
+        {page === "books" && <BooksManagePage onRead={setReading} />}
+        {page === "search" && <HomePage onRead={setReading} />}
       </main>
+      {reading && <PdfViewerModal book={reading} onClose={() => setReading(null)} />}
     </div>
   );
 }
@@ -64,40 +72,55 @@ function LibrarianWorkspace() {
 function AdminWorkspace() {
   const { borrows } = useLibrary();
   const [section, setSection] = useState("overview");
+  const [reading, setReading] = useState(null);
   const items = [
     { id: "overview", label: "Tổng quan", icon: ChartColumn, badge: borrows.filter((b) => b.status === "OVERDUE").length },
     { id: "users", label: "Người dùng (RBAC)", icon: Users },
-    { id: "shelves", label: "Kệ sách", icon: BookCopy },
-    { id: "config", label: "Cấu hình tham số", icon: Settings },
+    { id: "shelves", label: "Danh mục & Kệ sách", icon: BookCopy },
+    { id: "config", label: "Cấu hình & Lễ/Tết", icon: Settings },
+    { id: "logs", label: "Nhật ký hệ thống", icon: ScrollText },
+    { id: "search", label: "Tra cứu ngữ nghĩa AI", icon: Search },
   ];
   return (
     <div className="flex">
       <Sidebar title="Trang Quản trị" items={items} active={section} onSelect={setSection} />
       <main className="min-w-0 flex-1">
-        <AdminDashboard section={section} />
+        {section === "search" ? <HomePage onRead={setReading} /> : <AdminDashboard section={section} />}
       </main>
+      {reading && <PdfViewerModal book={reading} onClose={() => setReading(null)} />}
     </div>
   );
 }
 
-function Shell() {
+function Workspace() {
   const { currentUser } = useLibrary();
   return (
     <div className="min-h-screen bg-slate-50">
-      <RoleSwitcherBar />
-      {/* key theo người dùng: đổi tài khoản sẽ đặt lại trạng thái điều hướng */}
-      {currentUser.role === "reader" && <ReaderPortal key={currentUser.id} />}
-      {currentUser.role === "librarian" && <LibrarianWorkspace key={currentUser.id} />}
-      {currentUser.role === "admin" && <AdminWorkspace key={currentUser.id} />}
+      {currentUser.role === "reader" && <ReaderPortal />}
+      {currentUser.role === "librarian" && <LibrarianWorkspace />}
+      {currentUser.role === "admin" && <AdminWorkspace />}
       <Toasts />
     </div>
   );
 }
 
+function Gate() {
+  const { user, loading } = useAuth();
+  if (loading) {
+    return <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm font-medium text-slate-500">Đang kiểm tra phiên đăng nhập…</div>;
+  }
+  if (!user) return <AuthPage />;
+  return (
+    <LibraryProvider key={user.id}>
+      <Workspace />
+    </LibraryProvider>
+  );
+}
+
 export default function App() {
   return (
-    <LibraryProvider>
-      <Shell />
-    </LibraryProvider>
+    <AuthProvider>
+      <Gate />
+    </AuthProvider>
   );
 }
