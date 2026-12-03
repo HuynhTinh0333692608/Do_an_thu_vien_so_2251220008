@@ -272,9 +272,11 @@ function CopiesModal({ book, onClose }) {
                   onChange={(e) => run(actions.setCopyStatus(c.id, e.target.value))}
                   className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset outline-none ${COPY_STATUS_STYLE[c.status]}`}
                 >
-                  <option value="AVAILABLE">AVAILABLE</option>
-                  <option value="DAMAGED">DAMAGED</option>
-                  <option value="LOST">LOST</option>
+                  <option value="AVAILABLE">AVAILABLE (Trên kệ)</option>
+                  <option value="MAINTENANCE">MAINTENANCE (Bảo trì/tu bổ)</option>
+                  <option value="DAMAGED">DAMAGED (Hư hỏng)</option>
+                  <option value="WEEDED">WEEDED (Thanh lý)</option>
+                  <option value="LOST">LOST (Mất)</option>
                 </select>
               )}
               {!busy && (

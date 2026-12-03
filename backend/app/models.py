@@ -44,7 +44,7 @@ class Shelf(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     code: Mapped[str] = mapped_column(String(30), unique=True)
     floor: Mapped[int] = mapped_column(Integer, default=1)
-    aisle: Mapped[str] = mapped_column(String(30), default="")  # Dãy kệ (VD: A, B, Dãy 1)
+    aisle: Mapped[str] = mapped_column(String(30), default="")
     category_id: Mapped[int | None] = mapped_column(ForeignKey("categories.id"), nullable=True)
     capacity: Mapped[int] = mapped_column(Integer, default=100)
 
@@ -60,8 +60,7 @@ class Book(Base):
     category_id: Mapped[int | None] = mapped_column(ForeignKey("categories.id"), nullable=True)
     shelf_id: Mapped[int | None] = mapped_column(ForeignKey("shelves.id"), nullable=True)
     price: Mapped[int] = mapped_column(Integer, default=0)
-    # 3 cấp độ bản số: public (Công khai nội bộ) | restricted (Hạn chế 10 trang) | internal (Nội bộ tại chỗ) | NULL
-    access_level: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    access_level: Mapped[str | None] = mapped_column(String(20), nullable=True)  # public | restricted | internal
     is_visible: Mapped[bool] = mapped_column(Boolean, default=True)
     file_path: Mapped[str | None] = mapped_column(String(300), nullable=True)
     file_name: Mapped[str | None] = mapped_column(String(300), nullable=True)
@@ -83,6 +82,7 @@ class BookCopy(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     book_id: Mapped[int] = mapped_column(ForeignKey("books.id", ondelete="CASCADE"), index=True)
     barcode: Mapped[str] = mapped_column(String(60), unique=True, index=True)
+    # AVAILABLE | RESERVED | BORROWED | DAMAGED | LOST | MAINTENANCE | WEEDED
     status: Mapped[str] = mapped_column(String(20), default="AVAILABLE", index=True)
 
     book: Mapped["Book"] = relationship(back_populates="copies")
@@ -167,7 +167,6 @@ class Favorite(Base):
 
 
 class Holiday(Base):
-    """Lịch nghỉ Lễ/Tết – được tự động trừ khi tính số ngày trễ hạn."""
     __tablename__ = "holidays"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -176,7 +175,6 @@ class Holiday(Base):
 
 
 class SystemLog(Base):
-    """Nhật ký hệ thống (System Logs) cho các thao tác quản trị & nghiệp vụ quan trọng."""
     __tablename__ = "system_logs"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -196,21 +194,19 @@ class Setting(Base):
 
 
 class Notification(Base):
-    """Thông báo trong ứng dụng (nhắc hạn trả, sắp hết hạn giữ chỗ, phạt mới, sách có lại)."""
     __tablename__ = "notifications"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     title: Mapped[str] = mapped_column(String(160))
     message: Mapped[str] = mapped_column(String(500))
-    kind: Mapped[str] = mapped_column(String(30), default="info")  # due_soon | res_soon | penalty | waitlist | info
-    ref_key: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)  # chống gửi trùng cùng 1 sự kiện
+    kind: Mapped[str] = mapped_column(String(30), default="info")
+    ref_key: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
     is_read: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class Waitlist(Base):
-    """Danh sách chờ nhận thông báo khi sách hết bản khả dụng có người trả."""
     __tablename__ = "waitlists"
     __table_args__ = (UniqueConstraint("user_id", "book_id", name="uq_waitlist"),)
 
@@ -221,7 +217,6 @@ class Waitlist(Base):
 
 
 class ReadingProgress(Base):
-    """Lưu số trang PDF đang đọc dở của từng độc giả."""
     __tablename__ = "reading_progress"
     __table_args__ = (UniqueConstraint("user_id", "book_id", name="uq_reading_progress"),)
 
@@ -233,7 +228,6 @@ class ReadingProgress(Base):
 
 
 class BookReview(Base):
-    """Đánh giá sao (1-5) và bình luận ngắn của độc giả."""
     __tablename__ = "book_reviews"
     __table_args__ = (UniqueConstraint("user_id", "book_id", name="uq_book_review"),)
 
@@ -244,4 +238,70 @@ class BookReview(Base):
     comment: Mapped[str] = mapped_column(String(600), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
+    user: Mapped["User"] = relationship()
+
+
+class BookRequest(Base):
+    """Đề xuất bổ sung sách mới (Acquisitions) từ Độc giả / Giảng viên."""
+    __tablename__ = "book_requests"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(300))
+    author: Mapped[str] = mapped_column(String(200), default="")
+    publish_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reason: Mapped[str] = mapped_column(String(500), default="")
+    status: Mapped[str] = mapped_column(String(20), default="PENDING", index=True)
+    staff_note: Mapped[str] = mapped_column(String(300), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+    user: Mapped["User"] = relationship()
+
+
+class InventoryAudit(Base):
+    """Biên bản kiểm kê kho định kỳ theo từng kệ (Stocktaking)."""
+    __tablename__ = "inventory_audits"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shelf_id: Mapped[int] = mapped_column(ForeignKey("shelves.id", ondelete="CASCADE"), index=True)
+    librarian_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    expected_count: Mapped[int] = mapped_column(Integer, default=0)
+    scanned_count: Mapped[int] = mapped_column(Integer, default=0)
+    missing_barcodes: Mapped[str] = mapped_column(Text, default="")
+    misplaced_barcodes: Mapped[str] = mapped_column(Text, default="")
+    note: Mapped[str] = mapped_column(String(300), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    shelf: Mapped["Shelf"] = relationship()
+    librarian: Mapped["User | None"] = relationship()
+
+
+class SpaceResource(Base):
+    """Không gian thư viện: Máy tính Internet (90 phút), Phòng học nhóm, Tủ gửi đồ (Locker)."""
+    __tablename__ = "space_resources"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(30), unique=True)
+    name: Mapped[str] = mapped_column(String(120))
+    kind: Mapped[str] = mapped_column(String(20), index=True)  # PC | GROUP_ROOM | LOCKER
+    location: Mapped[str] = mapped_column(String(120), default="")
+    capacity: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(20), default="AVAILABLE")
+
+
+class SpaceBooking(Base):
+    """Lượt sử dụng máy tính / phòng học nhóm / tủ gửi đồ."""
+    __tablename__ = "space_bookings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    resource_id: Mapped[int] = mapped_column(ForeignKey("space_resources.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    checked_in_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    due_at: Mapped[datetime] = mapped_column(DateTime)
+    checked_out_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="ACTIVE", index=True)
+    note: Mapped[str] = mapped_column(String(200), default="")
+
+    resource: Mapped["SpaceResource"] = relationship()
     user: Mapped["User"] = relationship()

@@ -177,4 +177,33 @@ with TestClient(app) as c:
     notifs = c.get("/api/me/notifications", headers=h(tok_a)).json()
     check(len(notifs) >= 1, f"notifications generated ({len(notifs)})")
 
+    # --- 4 quy trình thư viện mở rộng ---
+    # 1. Đề xuất bổ sung sách
+    r = c.post("/api/operations/requests", headers=h(tok_b), json={"title": "Kien truc ben vung", "author": "Le Minh", "year": 2024, "reason": "Phuc vu do an"})
+    check(r.status_code == 201, "create book request")
+    req_id = r.json()["id"]
+    check(c.put(f"/api/operations/requests/{req_id}", headers=h(tok_lib), json={"status": "APPROVED", "staffNote": "Du kien mua thang sau"}).status_code == 200, "approve book request")
+
+    # 2. Kiểm kê kho (Stocktaking)
+    r = c.post("/api/operations/inventory/audit", headers=h(tok_lib), json={"shelfId": shelf_id, "barcodes": ["TV-001", "STRANGE-99"], "note": "Kiem ke HK1"})
+    check(r.status_code == 201 and "TV-002" in r.json()["missing"] and "STRANGE-99" in r.json()["misplaced"], "inventory audit detects missing & misplaced")
+
+    # 3. Xác nhận ra trường (Library Clearance)
+    clr_b = c.get(f"/api/operations/clearance/{uid_b}", headers=h(tok_lib)).json()
+    check(clr_b["eligible"] is True, "clearance eligible for clean reader")
+    check(c.get(f"/api/operations/clearance/{uid_b}/pdf", headers=h(tok_lib)).content[:4] == b"%PDF", "clearance certificate PDF ok")
+    clr_a = c.get(f"/api/operations/clearance/{uid_a}", headers=h(tok_lib)).json()
+    check(clr_a["eligible"] is False, "clearance blocked for reader with unpaid fine")
+
+    # 4. Phòng máy tính (tối đa 1 máy / 90 phút) & Check-out
+    spaces = c.get("/api/operations/spaces", headers=h(tok_b)).json()
+    pcs = [s for s in spaces if s["kind"] == "PC"]
+    check(len(pcs) >= 2, "default PCs seeded")
+    r = c.post(f"/api/operations/spaces/{pcs[0]['id']}/book", headers=h(tok_b), json={"minutes": 90})
+    check(r.status_code == 201, "book PC 90 min")
+    bk_id = r.json()["id"]
+    r2 = c.post(f"/api/operations/spaces/{pcs[1]['id']}/book", headers=h(tok_b), json={"minutes": 90})
+    check(r2.status_code == 400 and "01 máy tính" in r2.json()["detail"], "block booking 2nd PC")
+    check(c.post(f"/api/operations/spaces/bookings/{bk_id}/checkout", headers=h(tok_b)).status_code == 200, "checkout PC ok")
+
 print("\nTẤT CẢ KIỂM THỬ MỞ RỘNG ĐỀU ĐẠT")

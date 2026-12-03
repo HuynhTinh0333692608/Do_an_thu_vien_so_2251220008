@@ -19,6 +19,10 @@ const EMPTY = {
   searchHistory: [],
   recommendations: [],
   readers: [],
+  bookRequests: [],
+  spaces: [],
+  audits: [],
+  myClearance: null,
   users: [],
   logs: [],
   stats: null,
@@ -62,7 +66,7 @@ export default function LibraryProvider({ children }) {
     const staff = role === "librarian" || role === "admin";
     const safe = (p, fallback) => p.catch(() => fallback);
     const [
-      meta, books, reservations, borrows, borrowHistory, penalties, favorites, waitlist, notifications, history, recommendations, readers, users, logs, stats,
+      meta, books, reservations, borrows, borrowHistory, penalties, favorites, waitlist, notifications, history, recommendations, readers, bookRequests, spaces, audits, myClearance, users, logs, stats,
     ] = await Promise.all([
       safe(api.get("/meta"), null),
       safe(api.get("/books"), null),
@@ -76,6 +80,10 @@ export default function LibraryProvider({ children }) {
       role === "reader" ? safe(api.get("/me/search-history"), null) : null,
       role === "reader" ? safe(api.get("/me/recommendations"), null) : null,
       staff ? safe(api.get("/circulation/readers"), null) : null,
+      safe(api.get("/operations/requests"), null),
+      safe(api.get("/operations/spaces"), null),
+      staff ? safe(api.get("/operations/inventory/audits"), null) : null,
+      role === "reader" ? safe(api.get("/operations/clearance/me"), null) : null,
       role === "admin" ? safe(api.get("/admin/users"), null) : null,
       role === "admin" ? safe(api.get("/admin/logs"), null) : null,
       role === "admin" ? safe(api.get("/admin/stats"), null) : null,
@@ -97,6 +105,10 @@ export default function LibraryProvider({ children }) {
       searchHistory: history ?? d.searchHistory,
       recommendations: recommendations ?? d.recommendations,
       readers: readers ?? d.readers,
+      bookRequests: bookRequests ?? d.bookRequests,
+      spaces: spaces ?? d.spaces,
+      audits: audits ?? d.audits,
+      myClearance: myClearance ?? d.myClearance,
       users: users ?? d.users,
       logs: logs ?? d.logs,
       stats: stats ?? d.stats,
@@ -194,6 +206,13 @@ export default function LibraryProvider({ children }) {
       deleteHoliday: (id) => call(() => api.del(`/admin/holidays/${id}`)),
       updateConfig: (cfg) => call(async () => ({ ...(await api.put("/admin/settings", cfg)), message: "Đã lưu cấu hình hệ thống." })),
       runScheduler: () => call(() => api.post("/admin/scheduler/run")),
+      createBookRequest: (payload) => call(() => api.post("/operations/requests", payload)),
+      reviewBookRequest: (id, status, staffNote) => call(() => api.put(`/operations/requests/${id}`, { status, staffNote })),
+      runAudit: (payload) => call(() => api.post("/operations/inventory/audit", payload)),
+      checkClearance: (userId) => call(() => api.get(`/operations/clearance/${userId}`), false),
+      createSpace: (payload) => call(() => api.post("/operations/spaces", payload)),
+      bookSpace: (resourceId, payload) => call(() => api.post(`/operations/spaces/${resourceId}/book`, payload)),
+      checkoutSpace: (bookingId) => call(() => api.post(`/operations/spaces/bookings/${bookingId}/checkout`)),
       refresh: loadAll,
     };
   }, [loadAll, role]);

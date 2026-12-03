@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { BookCopy, BookMarked, ChartColumn, ClipboardCheck, ScanText, ScrollText, Search, Settings, Users } from "lucide-react";
+import { BookCopy, BookMarked, BriefcaseBusiness, ChartColumn, ClipboardCheck, ScanText, ScrollText, Search, Settings, Users } from "lucide-react";
 import Header from "./components/Header";
 import PdfViewerModal from "./components/PdfViewerModal";
 import Sidebar from "./components/Sidebar";
@@ -13,6 +13,7 @@ import AdminDashboard from "./pages/admin/AdminDashboard";
 import AiCatalogPage from "./pages/librarian/AiCatalogPage";
 import BooksManagePage from "./pages/librarian/BooksManagePage";
 import CirculationPage from "./pages/librarian/CirculationPage";
+import OperationsPage from "./pages/librarian/OperationsPage";
 import CatalogPage from "./pages/reader/CatalogPage";
 import HomePage from "./pages/reader/HomePage";
 import MyLibraryPage from "./pages/reader/MyLibraryPage";
@@ -53,6 +54,7 @@ function LibrarianWorkspace() {
     },
     { id: "catalog", label: "Biên mục AI", icon: ScanText },
     { id: "books", label: "Quản lý sách", icon: BookMarked },
+    { id: "operations", label: "Kho, Kiểm kê & Ra trường", icon: BriefcaseBusiness },
     { id: "search", label: "Tra cứu ngữ nghĩa AI", icon: Search },
   ];
   return (
@@ -62,6 +64,7 @@ function LibrarianWorkspace() {
         {page === "circulation" && <CirculationPage />}
         {page === "catalog" && <AiCatalogPage />}
         {page === "books" && <BooksManagePage onRead={setReading} />}
+        {page === "operations" && <OperationsPage />}
         {page === "search" && <HomePage onRead={setReading} />}
       </main>
       {reading && <PdfViewerModal book={reading} onClose={() => setReading(null)} />}
@@ -77,6 +80,7 @@ function AdminWorkspace() {
     { id: "overview", label: "Tổng quan", icon: ChartColumn, badge: borrows.filter((b) => b.status === "OVERDUE").length },
     { id: "users", label: "Người dùng (RBAC)", icon: Users },
     { id: "shelves", label: "Danh mục & Kệ sách", icon: BookCopy },
+    { id: "operations", label: "Kho, Kiểm kê & Ra trường", icon: BriefcaseBusiness },
     { id: "config", label: "Cấu hình & Lễ/Tết", icon: Settings },
     { id: "logs", label: "Nhật ký hệ thống", icon: ScrollText },
     { id: "search", label: "Tra cứu ngữ nghĩa AI", icon: Search },
@@ -85,7 +89,7 @@ function AdminWorkspace() {
     <div className="flex">
       <Sidebar title="Trang Quản trị" items={items} active={section} onSelect={setSection} />
       <main className="min-w-0 flex-1">
-        {section === "search" ? <HomePage onRead={setReading} /> : <AdminDashboard section={section} />}
+        {section === "search" ? <HomePage onRead={setReading} /> : section === "operations" ? <OperationsPage /> : <AdminDashboard section={section} />}
       </main>
       {reading && <PdfViewerModal book={reading} onClose={() => setReading(null)} />}
     </div>

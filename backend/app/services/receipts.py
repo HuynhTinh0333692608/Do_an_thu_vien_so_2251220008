@@ -1,4 +1,4 @@
-"""Xuất Phiếu mượn sách & Biên lai thu phạt định dạng PDF bằng PyMuPDF."""
+"""Xuất Phiếu mượn sách, Biên lai thu phạt & Giấy xác nhận ra trường định dạng PDF bằng PyMuPDF."""
 import html
 import io
 
@@ -79,6 +79,31 @@ def penalty_receipt_pdf(p: Penalty) -> bytes:
     </table>
     <table class="sign">
       <tr><td><b>Người nộp tiền</b><br/><br/><br/>{e(p.user.full_name)}</td><td><b>Thủ thư thu tiền</b><br/><br/><br/>(Ký, ghi rõ họ tên)</td></tr>
+    </table>
+    """
+    return _render_pdf(body)
+
+
+def clearance_certificate_pdf(user) -> bytes:
+    """Giấy xác nhận hoàn thành nghĩa vụ thư viện (Library Clearance) cho sinh viên ra trường."""
+    e = html.escape
+    role_text = "Giảng viên / Cán bộ" if user.user_type == "lecturer" else "Sinh viên"
+    body = f"""
+    <div class="head">
+      <div class="sub">THƯ VIỆN TRƯỜNG ĐẠI HỌC · HỆ THỐNG QUẢN LÝ THƯ VIỆN SỐ &amp; TRUYỀN THỐNG</div>
+      <h1>GIẤY XÁC NHẬN HOÀN THÀNH NGHĨA VỤ THƯ VIỆN</h1>
+      <div class="sub">Ngày cấp: {utcnow().strftime('%d/%m/%Y %H:%M')}</div>
+    </div>
+    <table>
+      <tr><td class="k">Họ và tên</td><td><b>{e(user.full_name)}</b></td></tr>
+      <tr><td class="k">Mã số ({e(role_text)})</td><td><b>{e(user.code)}</b></td></tr>
+      <tr><td class="k">Email định danh</td><td>{e(user.email)}</td></tr>
+      <tr><td class="k">Sách đang mượn / giữ chỗ</td><td><b>0 cuốn</b> (Đã trả đầy đủ)</td></tr>
+      <tr><td class="k">Khoản phạt chưa thanh toán</td><td><b>0đ</b> (Không nợ phạt)</td></tr>
+      <tr><td class="k">Kết luận</td><td style="color:#047857;font-weight:bold;">ĐỦ ĐIỀU KIỆN HOÀN THÀNH NGHĨA VỤ THƯ VIỆN (RA TRƯỜNG / BẢO LƯU)</td></tr>
+    </table>
+    <table class="sign">
+      <tr><td><b>Người đề nghị</b><br/><br/><br/>{e(user.full_name)}</td><td><b>Đại diện Thư viện</b><br/><br/><br/>(Ký tên, đóng dấu)</td></tr>
     </table>
     """
     return _render_pdf(body)

@@ -10,7 +10,7 @@ from sqlalchemy import inspect, select, text
 
 from . import config, models
 from .database import Base, SessionLocal, engine, ensure_database
-from .routers import admin, auth, books, circulation, digital, extras
+from .routers import admin, auth, books, circulation, digital, extras, operations
 from .security import hash_password
 from .services import scheduler
 from .services.settings_service import DEFAULTS
@@ -19,6 +19,16 @@ logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("thuvienso")
 
 DEFAULT_CATEGORIES = ["Công nghệ thông tin", "Kinh tế", "Ngoại ngữ", "Khoa học xã hội", "Khoa học tự nhiên"]
+DEFAULT_SPACES = [
+    ("PC-01", "Máy tính tra cứu 01", "PC", "Phòng Internet – Tầng 2", 1),
+    ("PC-02", "Máy tính tra cứu 02", "PC", "Phòng Internet – Tầng 2", 1),
+    ("PC-03", "Máy tính tra cứu 03", "PC", "Phòng Internet – Tầng 2", 1),
+    ("PC-04", "Máy tính tra cứu 04", "PC", "Phòng Internet – Tầng 2", 1),
+    ("ROOM-01", "Phòng học nhóm A", "GROUP_ROOM", "Tầng 3 – Khu tự học", 8),
+    ("ROOM-02", "Phòng học nhóm B", "GROUP_ROOM", "Tầng 3 – Khu tự học", 6),
+    ("LOCKER-01", "Tủ gửi đồ số 01", "LOCKER", "Sảnh vào – Tầng 1", 1),
+    ("LOCKER-02", "Tủ gửi đồ số 02", "LOCKER", "Sảnh vào – Tầng 1", 1),
+]
 
 # Tự động bổ sung cột mới khi nâng cấp trên schema `thuvienso` đã tạo sẵn
 _MIGRATIONS = [
@@ -52,6 +62,10 @@ def init_database() -> None:
     with SessionLocal() as db:
         if not db.scalar(select(models.Category.id).limit(1)):
             db.add_all([models.Category(name=n) for n in DEFAULT_CATEGORIES])
+        if not db.scalar(select(models.SpaceResource.id).limit(1)):
+            db.add_all(
+                [models.SpaceResource(code=c, name=n, kind=k, location=loc, capacity=cap) for c, n, k, loc, cap in DEFAULT_SPACES]
+            )
         existing = {s.key for s in db.scalars(select(models.Setting)).all()}
         for key, value in DEFAULTS.items():
             if key not in existing:
@@ -100,7 +114,7 @@ async def validation_handler(_: Request, exc: RequestValidationError):
 
 
 api = "/api"
-for r in (auth.router, books.router, circulation.router, digital.router, admin.router, extras.router):
+for r in (auth.router, books.router, circulation.router, digital.router, admin.router, extras.router, operations.router):
     app.include_router(r, prefix=api)
 app.mount(f"{api}/files/covers", StaticFiles(directory=config.COVERS_DIR), name="covers")
 

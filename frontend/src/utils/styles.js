@@ -38,4 +38,6 @@ export const COPY_STATUS_STYLE = {
   BORROWED: "bg-blue-50 text-blue-700 ring-blue-200",
   DAMAGED: "bg-orange-50 text-orange-700 ring-orange-200",
   LOST: "bg-rose-50 text-rose-700 ring-rose-200",
+  MAINTENANCE: "bg-violet-50 text-violet-700 ring-violet-200",
+  WEEDED: "bg-slate-200 text-slate-600 ring-slate-300",
 };

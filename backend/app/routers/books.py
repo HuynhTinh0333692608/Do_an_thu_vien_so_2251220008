@@ -409,7 +409,7 @@ def set_copy_status(copy_id: int, data: CopyStatusIn, db: Session = Depends(get_
     c = db.get(BookCopy, copy_id)
     if not c:
         raise HTTPException(404, "Không tìm thấy bản sao.")
-    if data.status not in ("AVAILABLE", "DAMAGED", "LOST"):
+    if data.status not in ("AVAILABLE", "DAMAGED", "LOST", "MAINTENANCE", "WEEDED"):
         raise HTTPException(400, "Trạng thái không hợp lệ.")
     if c.status in ("RESERVED", "BORROWED"):
         raise HTTPException(400, "Bản sao đang được giữ chỗ/mượn, không thể đổi trạng thái.")

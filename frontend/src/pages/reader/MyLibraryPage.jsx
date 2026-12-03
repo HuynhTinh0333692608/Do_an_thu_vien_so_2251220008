@@ -1,25 +1,55 @@
 import { useState } from "react";
-import { BookMarked, CalendarClock, CalendarPlus, Clock, Heart, History, Receipt, Sparkles, Search, Ticket, TriangleAlert, Archive } from "lucide-react";
+import {
+  Archive, BookMarked, CalendarClock, CalendarPlus, CheckCircle2, Clock, FilePlus2, Heart, History, Laptop, Receipt, Search, Sparkles, Ticket, TriangleAlert,
+} from "lucide-react";
 import BookCard from "../../components/BookCard";
 import { EmptyState, PageHeader, Pill, StatCard, Tabs } from "../../components/ui";
 import { useLibrary } from "../../context/libraryContext";
 import { calcPenalty, formatCountdown, formatDate, formatDateTime, formatVND, readerLimits, useNow } from "../../utils/helpers";
-import { btnPrimary, btnSecondary } from "../../utils/styles";
+import { btnPrimary, btnSecondary, inputCls, labelCls } from "../../utils/styles";
 
-/** Phiếu giữ chỗ, sách đang mượn (kèm gia hạn trực tuyến), lịch sử đã trả, yêu thích, phiếu phạt, lịch sử tìm kiếm. */
+const REQ_LABELS = {
+  PENDING: "Chờ duyệt",
+  APPROVED: "Đã duyệt mua",
+  ORDERED: "Đã đặt hàng",
+  RECEIVED: "Đã nhập kho",
+  REJECTED: "Từ chối",
+};
+
+/** Phiếu giữ chỗ, sách đang mượn (gia hạn), lịch sử, đề xuất mua sách, phòng máy 90p, yêu thích, phạt, lịch sử tìm kiếm. */
 export default function MyLibraryPage({ onRead }) {
-  const { currentUser, books, reservations, borrows, borrowHistory, penalties, favorites, searchHistory, holidays, config, actions, run } = useLibrary();
+  const {
+    currentUser, books, reservations, borrows, borrowHistory, penalties, favorites, searchHistory, bookRequests, spaces, myClearance, holidays, config, actions, run,
+  } = useLibrary();
   const [tab, setTab] = useState("reserve");
+  const [reqForm, setReqForm] = useState({ title: "", author: "", year: "", reason: "" });
   const now = useNow(1000);
 
   const unpaid = penalties.filter((p) => !p.paid).reduce((s, p) => s + p.amount, 0);
   const favs = favorites.map((id) => books.find((b) => b.id === id)).filter(Boolean);
   const { limit, days, renewDays } = readerLimits(currentUser, config);
+  const mySpaces = spaces.filter((s) => s.booking?.userId === currentUser.id);
+
+  const submitRequest = async (e) => {
+    e.preventDefault();
+    if (!reqForm.title.trim()) return run({ ok: false, message: "Vui lòng nhập nhan đề sách đề xuất." });
+    const r = await run(
+      actions.createBookRequest({
+        title: reqForm.title.trim(),
+        author: reqForm.author.trim(),
+        year: reqForm.year ? Number(reqForm.year) : null,
+        reason: reqForm.reason.trim(),
+      }),
+    );
+    if (r.ok) setReqForm({ title: "", author: "", year: "", reason: "" });
+  };
 
   const tabs = [
     { id: "reserve", label: "Đang giữ chỗ", icon: Ticket, badge: reservations.length },
     { id: "borrow", label: "Đang mượn", icon: BookMarked, badge: borrows.length },
     { id: "returned", label: "Lịch sử mượn", icon: Archive, badge: borrowHistory.length },
+    { id: "spaces", label: "Phòng máy & Học nhóm", icon: Laptop, badge: mySpaces.length },
+    { id: "requests", label: "Đề xuất mua sách", icon: FilePlus2, badge: bookRequests.length },
     { id: "fav", label: "Yêu thích", icon: Heart, badge: favs.length },
     { id: "penalty", label: "Phiếu phạt", icon: Receipt, badge: penalties.filter((p) => !p.paid).length },
     { id: "history", label: "Lịch sử tìm kiếm", icon: History },
@@ -27,7 +57,18 @@ export default function MyLibraryPage({ onRead }) {
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-8">
-      <PageHeader title="Thư viện của tôi" subtitle={`${currentUser.name} · ${currentUser.code}`} />
+      <PageHeader
+        title="Thư viện của tôi"
+        subtitle={`${currentUser.name} · ${currentUser.code}`}
+        actions={
+          myClearance && (
+            <Pill className={myClearance.eligible ? "bg-emerald-50 text-emerald-700 ring-emerald-200 !py-1.5 !px-3" : "bg-amber-50 text-amber-800 ring-amber-200 !py-1.5 !px-3"}>
+              <CheckCircle2 size={14} />
+              {myClearance.eligible ? "Đủ điều kiện xác nhận ra trường (Không nợ thư viện)" : "Còn sách/phạt chưa hoàn tất nghĩa vụ"}
+            </Pill>
+          )
+        }
+      />
 
       {currentUser.status === "locked" && (
         <div className="mb-5 flex items-start gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">
@@ -168,6 +209,92 @@ export default function MyLibraryPage({ onRead }) {
         ) : (
           <EmptyState icon={Archive} title="Chưa có lịch sử trả sách" />
         ))}
+
+      {tab === "spaces" && (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {spaces.map((s) => {
+            const mine = s.booking?.userId === currentUser.id;
+            const left = s.booking ? s.booking.dueAt - now : 0;
+            return (
+              <div key={s.id} className={`rounded-2xl border p-4 shadow-sm ${mine ? "border-blue-300 bg-blue-50/50" : "border-slate-200 bg-white"}`}>
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="font-mono text-xs font-bold text-blue-700">{s.code}</span>
+                  <Pill className={s.booking ? "bg-amber-50 text-amber-700 ring-amber-200" : "bg-emerald-50 text-emerald-700 ring-emerald-200"}>
+                    {mine ? "Bạn đang dùng" : s.booking ? "Đã có người" : "Còn trống"}
+                  </Pill>
+                </div>
+                <p className="font-bold text-slate-900">{s.name}</p>
+                <p className="text-xs text-slate-500">
+                  {s.location} · {s.capacity} chỗ
+                </p>
+                {mine ? (
+                  <div className="mt-3 space-y-2">
+                    <p className="font-mono text-sm font-extrabold text-blue-700">Còn lại: {formatCountdown(left)}</p>
+                    <button onClick={() => run(actions.checkoutSpace(s.booking.id))} className={`${btnSecondary} w-full !py-1.5 !text-xs`}>
+                      Trả chỗ
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    disabled={!!s.booking}
+                    onClick={() => run(actions.bookSpace(s.id, { minutes: s.kind === "PC" ? 90 : 120 }))}
+                    className={`${btnPrimary} mt-3 w-full !py-1.5 !text-xs`}
+                  >
+                    {s.booking ? "Đang sử dụng" : `Đặt chỗ (${s.kind === "PC" ? "90 phút" : "120 phút"})`}
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {tab === "requests" && (
+        <div className="grid gap-6 lg:grid-cols-3">
+          <form onSubmit={submitRequest} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <p className="font-bold text-slate-900">Đề xuất thư viện mua thêm sách</p>
+            <div>
+              <label className={labelCls}>Nhan đề sách / giáo trình</label>
+              <input value={reqForm.title} onChange={(e) => setReqForm({ ...reqForm, title: e.target.value })} placeholder="VD: Thiết kế kiến trúc bền vững" className={inputCls} />
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              <div className="col-span-2">
+                <label className={labelCls}>Tác giả</label>
+                <input value={reqForm.author} onChange={(e) => setReqForm({ ...reqForm, author: e.target.value })} className={inputCls} />
+              </div>
+              <div>
+                <label className={labelCls}>Năm</label>
+                <input type="number" value={reqForm.year} onChange={(e) => setReqForm({ ...reqForm, year: e.target.value })} className={inputCls} />
+              </div>
+            </div>
+            <div>
+              <label className={labelCls}>Lý do / Môn học phục vụ</label>
+              <textarea rows={2} value={reqForm.reason} onChange={(e) => setReqForm({ ...reqForm, reason: e.target.value })} placeholder="Phục vụ đồ án / học phần…" className={inputCls} />
+            </div>
+            <button type="submit" className={`${btnPrimary} w-full`}>
+              Gửi đề xuất
+            </button>
+          </form>
+          <div className="space-y-3 lg:col-span-2">
+            {bookRequests.length ? (
+              bookRequests.map((r) => (
+                <div key={r.id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-bold text-slate-900">{r.title}</p>
+                    <Pill className="bg-blue-50 text-blue-700 ring-blue-200">{REQ_LABELS[r.status] || r.status}</Pill>
+                  </div>
+                  <p className="text-xs text-slate-500">
+                    {[r.author, r.year].filter(Boolean).join(" · ")} · Gửi ngày {formatDate(r.createdAt)}
+                  </p>
+                  {r.staffNote && <p className="mt-2 rounded-lg bg-slate-50 px-3 py-1.5 text-xs text-slate-700">Phản hồi thư viện: {r.staffNote}</p>}
+                </div>
+              ))
+            ) : (
+              <EmptyState icon={FilePlus2} title="Bạn chưa gửi đề xuất sách nào" />
+            )}
+          </div>
+        </div>
+      )}
 
       {tab === "fav" &&
         (favs.length ? (
