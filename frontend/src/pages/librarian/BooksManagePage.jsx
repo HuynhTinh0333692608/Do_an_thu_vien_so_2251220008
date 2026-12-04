@@ -1,27 +1,115 @@
-import { useState } from "react";
-import { BookMarked, BookOpen, Eye, EyeOff, Pencil, Plus, QrCode, Save, Search, Trash2 } from "lucide-react";
+import { useMemo, useState } from "react";
+import { ArrowUpDown, BookMarked, BookOpen, Eye, EyeOff, FileText, MapPin, Pencil, Plus, QrCode, Save, Search, Trash2 } from "lucide-react";
 import { QrLabelsModal } from "../../components/BookExtraModals";
-import { EmptyState, Modal, PageHeader, Pill } from "../../components/ui";
+import { EmptyState, Modal, PageHeader, Pill, Tabs } from "../../components/ui";
 import { useLibrary } from "../../context/libraryContext";
+import { assetUrl } from "../../services/api";
 import { ACCESS_META, formatVND } from "../../utils/helpers";
 import { btnPrimary, btnSecondary, COPY_STATUS_STYLE, inputCls, labelCls } from "../../utils/styles";
 
-/** Quản lý kho sách (sửa thông tin, thêm/đổi trạng thái bản sao, xóa đầu sách). */
+/** Quản lý kho sách: tách riêng Sách giấy truyền thống (sắp xếp trật tự theo Kệ/Chuyên ngành) và Sách bản số. */
 export default function BooksManagePage({ onRead }) {
   const { books, categories, shelves, actions, run } = useLibrary();
+  const [tab, setTab] = useState("physical"); // physical | digital
   const [q, setQ] = useState("");
+  const [catFilter, setCatFilter] = useState("all");
+  const [shelfFilter, setShelfFilter] = useState("all");
+  const [sortBy, setSortBy] = useState("shelf"); // shelf | title | newest | available
   const [editing, setEditing] = useState(null);
   const [copiesBook, setCopiesBook] = useState(null);
 
-  const list = books.filter((b) => `${b.code} ${b.title} ${b.author}`.toLowerCase().includes(q.toLowerCase()));
   const catName = (id) => categories.find((c) => c.id === id)?.name || "—";
+
+  const physicalBooks = useMemo(() => books.filter((b) => !b.hasDigital || b.counts.total > 0), [books]);
+  const digitalBooks = useMemo(() => books.filter((b) => b.hasDigital), [books]);
+
+  const list = useMemo(() => {
+    const shelfById = new Map(shelves.map((s) => [s.id, s]));
+    const base = tab === "physical" ? physicalBooks : digitalBooks;
+    const filtered = base.filter((b) => {
+      if (catFilter !== "all" && String(b.categoryId || "") !== catFilter) return false;
+      if (tab === "physical" && shelfFilter !== "all" && String(b.shelfId || "") !== shelfFilter) return false;
+      if (!q.trim()) return true;
+      return `${b.code} ${b.title} ${b.author} ${b.shelfLabel || ""}`.toLowerCase().includes(q.toLowerCase());
+    });
+
+    const sorted = [...filtered];
+    if (tab === "physical" && sortBy === "shelf") {
+      sorted.sort((a, b) => {
+        const sa = shelfById.get(a.shelfId);
+        const sb = shelfById.get(b.shelfId);
+        const fa = sa?.floor ?? 999;
+        const fb = sb?.floor ?? 999;
+        if (fa !== fb) return fa - fb;
+        const aa = (sa?.aisle || "").localeCompare(sb?.aisle || "", "vi");
+        if (aa !== 0) return aa;
+        const ca = (sa?.code || "ZZZ").localeCompare(sb?.code || "ZZZ", "vi");
+        if (ca !== 0) return ca;
+        return a.title.localeCompare(b.title, "vi");
+      });
+    } else if (sortBy === "title") {
+      sorted.sort((a, b) => a.title.localeCompare(b.title, "vi"));
+    } else if (sortBy === "available") {
+      sorted.sort((a, b) => (b.counts?.available || 0) - (a.counts?.available || 0));
+    } else {
+      sorted.sort((a, b) => b.id - a.id);
+    }
+    return sorted;
+  }, [tab, physicalBooks, digitalBooks, catFilter, shelfFilter, q, sortBy, shelves]);
 
   return (
     <div className="p-8">
-      <PageHeader title="Quản lý sách" subtitle={`${books.length} đầu sách trong cơ sở dữ liệu. Thêm sách mới ở mục Biên mục AI.`} />
-      <div className="relative mb-4 max-w-md">
-        <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Tìm theo mã, nhan đề, tác giả…" className={`${inputCls} !pl-10`} />
+      <PageHeader
+        title="Quản lý sách"
+        subtitle={`${physicalBooks.length} đầu sách giấy truyền thống · ${digitalBooks.length} tài liệu bản số. Thêm mới tại mục Biên mục AI.`}
+      />
+
+      <Tabs
+        active={tab}
+        onChange={setTab}
+        tabs={[
+          { id: "physical", label: "Sách giấy truyền thống", icon: BookMarked, badge: physicalBooks.length },
+          { id: "digital", label: "Sách bản số (PDF / Word)", icon: FileText, badge: digitalBooks.length },
+        ]}
+      />
+
+      {/* Thanh tìm kiếm, lọc kệ / chuyên ngành & sắp xếp trật tự */}
+      <div className="mb-5 flex flex-wrap items-center gap-3 rounded-2xl border border-red-100 bg-white p-4 shadow-sm">
+        <div className="relative min-w-56 flex-1">
+          <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Tìm theo mã, nhan đề, tác giả…" className={`${inputCls} !pl-10`} />
+        </div>
+
+        <select value={catFilter} onChange={(e) => setCatFilter(e.target.value)} className={`${inputCls} !w-auto min-w-44`}>
+          <option value="all">Tất cả chuyên ngành</option>
+          {categories.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+
+        {tab === "physical" && (
+          <select value={shelfFilter} onChange={(e) => setShelfFilter(e.target.value)} className={`${inputCls} !w-auto min-w-48`}>
+            <option value="all">Tất cả vị trí kệ</option>
+            {shelves.map((s) => (
+              <option key={s.id} value={s.id}>
+                Tầng {s.floor}
+                {s.aisle ? ` - Dãy ${s.aisle}` : ""} - Kệ {s.code}
+              </option>
+            ))}
+          </select>
+        )}
+
+        <div className="flex items-center gap-1.5">
+          <ArrowUpDown size={15} className="text-red-700" />
+          <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} className={`${inputCls} !w-auto`}>
+            {tab === "physical" && <option value="shelf">Sắp xếp: Thứ tự Kệ (Tầng → Dãy → Kệ)</option>}
+            <option value="title">Sắp xếp: Nhan đề (A → Z)</option>
+            <option value="newest">Sắp xếp: Mới cập nhật</option>
+            {tab === "physical" && <option value="available">Sắp xếp: Số bản có sẵn</option>}
+          </select>
+        </div>
       </div>
 
       {list.length ? (
@@ -29,67 +117,95 @@ export default function BooksManagePage({ onRead }) {
           <table className="w-full text-sm">
             <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
               <tr>
-                <th className="px-4 py-3">Sách</th>
-                <th className="px-4 py-3">Chuyên ngành / Kệ</th>
-                <th className="px-4 py-3">Bản giấy</th>
-                <th className="px-4 py-3">Bản số</th>
+                <th className="px-4 py-3">{tab === "physical" ? "Sách giấy" : "Tài liệu số"}</th>
+                <th className="px-4 py-3">{tab === "physical" ? "Vị trí kệ & Chuyên ngành" : "Chuyên ngành"}</th>
+                <th className="px-4 py-3">{tab === "physical" ? "Bản sao & Giá bìa" : "Cấp bản quyền số"}</th>
                 <th className="px-4 py-3 text-right">Thao tác</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {list.map((b) => (
-                <tr key={b.id}>
+                <tr key={b.id} className="transition hover:bg-red-50/20">
                   <td className="px-4 py-3">
-                    <div className="flex items-center gap-2">
-                      <p className="font-semibold text-slate-900">{b.title}</p>
-                      {!b.isVisible && <Pill className="bg-slate-100 text-slate-500 ring-slate-200">Đang ẩn</Pill>}
+                    <div className="flex items-center gap-3">
+                      {tab === "physical" && (
+                        <div className="h-12 w-9 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-red-50">
+                          {b.coverUrl ? (
+                            <img src={assetUrl(b.coverUrl)} alt={b.title} className="h-full w-full object-cover" />
+                          ) : (
+                            <div className="flex h-full w-full items-center justify-center text-red-700">
+                              <BookMarked size={16} />
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="font-bold text-slate-900">{b.title}</p>
+                          {!b.isVisible && <Pill className="bg-slate-100 text-slate-500 ring-slate-200">Đang ẩn</Pill>}
+                        </div>
+                        <p className="text-xs text-slate-500">
+                          <span className="font-mono font-semibold text-red-700">{b.code}</span> · {[b.author, b.year].filter(Boolean).join(" · ")}
+                          {tab === "digital" && b.fileName ? ` · ${b.fileName}` : ""}
+                        </p>
+                      </div>
                     </div>
-                    <p className="text-xs text-slate-500">
-                      {b.code} · {[b.author, b.year].filter(Boolean).join(" · ")}
-                    </p>
                   </td>
-                  <td className="px-4 py-3 text-xs text-slate-600">
-                    <p>{catName(b.categoryId)}</p>
-                    <p className="text-slate-400">{b.shelfLabel}</p>
-                  </td>
+
                   <td className="px-4 py-3 text-xs">
-                    {b.counts.total > 0 ? (
-                      <button onClick={() => setCopiesBook(b.id)} className="font-semibold text-blue-700 hover:underline">
-                        {b.counts.available}/{b.counts.total} có sẵn · {formatVND(b.price)}
-                      </button>
+                    {tab === "physical" ? (
+                      <>
+                        <p className="flex items-center gap-1 font-bold text-slate-800">
+                          <MapPin size={13} className="text-red-600" /> {b.shelfLabel}
+                        </p>
+                        <p className="mt-0.5 text-slate-500">{catName(b.categoryId)}</p>
+                      </>
                     ) : (
-                      <button onClick={() => setCopiesBook(b.id)} className="text-slate-400 hover:text-blue-700">
-                        + Thêm bản giấy
+                      <Pill className="bg-red-50 text-red-700 ring-red-200">{catName(b.categoryId)}</Pill>
+                    )}
+                  </td>
+
+                  <td className="px-4 py-3 text-xs">
+                    {tab === "physical" ? (
+                      b.counts.total > 0 ? (
+                        <button onClick={() => setCopiesBook(b.id)} className="inline-flex items-center gap-1.5 rounded-xl bg-red-50 px-3 py-1.5 font-bold text-red-700 transition hover:bg-red-100">
+                          <QrCode size={13} /> {b.counts.available}/{b.counts.total} có sẵn · {formatVND(b.price)}
+                        </button>
+                      ) : (
+                        <button onClick={() => setCopiesBook(b.id)} className="font-semibold text-slate-500 hover:text-red-700">
+                          + Thêm bản giấy
+                        </button>
+                      )
+                    ) : (
+                      <button
+                        onClick={() => onRead(b)}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 transition hover:bg-red-100"
+                      >
+                        <BookOpen size={13} /> {(ACCESS_META[b.access] || ACCESS_META.internal).short} (Đọc thử)
                       </button>
                     )}
                   </td>
-                  <td className="px-4 py-3">
-                    {b.hasDigital ? (
-                      <button onClick={() => onRead(b)} className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline">
-                        <BookOpen size={13} /> {(ACCESS_META[b.access] || ACCESS_META.internal).short}
+
+                  <td className="px-4 py-3 text-right whitespace-nowrap">
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        title={b.isVisible ? "Ẩn tài liệu khỏi độc giả" : "Hiển thị lại cho độc giả"}
+                        onClick={() => run(actions.toggleBookVisibility(b.id))}
+                        className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
+                      >
+                        {b.isVisible ? <Eye size={16} /> : <EyeOff size={16} />}
                       </button>
-                    ) : (
-                      <span className="text-xs text-slate-400">—</span>
-                    )}
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    <button
-                      title={b.isVisible ? "Ẩn tài liệu khỏi độc giả" : "Hiển thị lại cho độc giả"}
-                      onClick={() => run(actions.toggleBookVisibility(b.id))}
-                      className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"
-                    >
-                      {b.isVisible ? <Eye size={16} /> : <EyeOff size={16} />}
-                    </button>
-                    <button title="Sửa" onClick={() => setEditing(b)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100">
-                      <Pencil size={16} />
-                    </button>
-                    <button
-                      title="Xóa"
-                      onClick={() => window.confirm(`Xóa "${b.title}"?`) && run(actions.deleteBook(b.id))}
-                      className="rounded-lg p-2 text-rose-500 hover:bg-rose-50"
-                    >
-                      <Trash2 size={16} />
-                    </button>
+                      <button title="Sửa" onClick={() => setEditing(b)} className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-red-700">
+                        <Pencil size={16} />
+                      </button>
+                      <button
+                        title="Xóa"
+                        onClick={() => window.confirm(`Xóa "${b.title}"?`) && run(actions.deleteBook(b.id))}
+                        className="rounded-lg p-2 text-rose-600 transition hover:bg-rose-50"
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -97,7 +213,11 @@ export default function BooksManagePage({ onRead }) {
           </table>
         </div>
       ) : (
-        <EmptyState icon={BookMarked} title="Chưa có sách nào" hint="Vào Biên mục AI để thêm tài liệu đầu tiên." />
+        <EmptyState
+          icon={tab === "physical" ? BookMarked : FileText}
+          title={tab === "physical" ? "Chưa có sách giấy nào phù hợp" : "Chưa có tài liệu bản số nào phù hợp"}
+          hint="Vào mục Biên mục AI để thêm sách giấy (tải ảnh bìa / nhập thủ công) hoặc tài liệu số (tải file PDF / Word)."
+        />
       )}
 
       {editing && <EditBookModal book={editing} categories={categories} shelves={shelves} onClose={() => setEditing(null)} />}
