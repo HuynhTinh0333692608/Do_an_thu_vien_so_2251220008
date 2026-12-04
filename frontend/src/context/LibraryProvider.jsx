@@ -126,11 +126,59 @@ export default function LibraryProvider({ children }) {
     };
   }, [loadAll]);
 
+  const refreshScope = useCallback(
+    async (scope) => {
+      if (!scope || scope === false) return;
+      if (scope === "all" || scope === true) {
+        await loadAll();
+        return;
+      }
+      const safe = (p) => p.catch(() => null);
+      if (scope === "meta") {
+        const meta = await safe(api.get("/meta"));
+        if (meta && alive.current) {
+          setData((d) => ({
+            ...d,
+            categories: meta.categories ?? d.categories,
+            shelves: meta.shelves ?? d.shelves,
+            holidays: meta.holidays ?? d.holidays,
+            config: meta.config ?? d.config,
+          }));
+        }
+      } else if (scope === "users") {
+        const users = await safe(api.get("/admin/users"));
+        if (users && alive.current) setData((d) => ({ ...d, users }));
+      } else if (scope === "books") {
+        const books = await safe(api.get("/books"));
+        if (books && alive.current) setData((d) => ({ ...d, books }));
+      } else if (scope === "spaces") {
+        const spaces = await safe(api.get("/operations/spaces"));
+        if (spaces && alive.current) setData((d) => ({ ...d, spaces }));
+      } else if (scope === "requests") {
+        const bookRequests = await safe(api.get("/operations/requests"));
+        if (bookRequests && alive.current) setData((d) => ({ ...d, bookRequests }));
+      } else if (scope === "audits") {
+        const audits = await safe(api.get("/operations/inventory/audits"));
+        if (audits && alive.current) setData((d) => ({ ...d, audits }));
+      } else if (scope === "notifications") {
+        const notifications = await safe(api.get("/me/notifications"));
+        if (notifications && alive.current) setData((d) => ({ ...d, notifications }));
+      } else if (scope === "favorites") {
+        const favorites = await safe(api.get("/me/favorites"));
+        if (favorites && alive.current) setData((d) => ({ ...d, favorites }));
+      } else if (scope === "waitlist") {
+        const waitlist = await safe(api.get("/me/waitlist"));
+        if (waitlist && alive.current) setData((d) => ({ ...d, waitlist }));
+      }
+    },
+    [loadAll],
+  );
+
   const actions = useMemo(() => {
-    const call = async (fn, refresh = true) => {
+    const call = async (fn, scope = "all") => {
       try {
         const res = await fn();
-        if (refresh) await loadAll();
+        if (scope) await refreshScope(scope);
         return { ok: true, message: res?.message || "", data: res };
       } catch (e) {
         return { ok: false, message: e.message };
@@ -145,17 +193,17 @@ export default function LibraryProvider({ children }) {
       lookupCopy: (barcode) => call(() => api.get(`/circulation/copy/${encodeURIComponent(barcode.trim())}`), false),
       returnBook: (borrowId, condition, damageFee = null, lockWeeks = 0) =>
         call(() => api.post("/circulation/return", { borrowId, condition, damageFee, lockWeeks })),
-      payPenalty: (id) => call(() => api.post(`/penalties/${id}/pay`)),
-      toggleFavorite: (bookId) => call(() => api.post(`/books/${bookId}/favorite`)),
-      toggleWaitlist: (bookId) => call(() => api.post(`/books/${bookId}/waitlist`)),
-      readNotification: (id) => call(() => api.post(`/me/notifications/${id}/read`)),
-      readAllNotifications: () => call(() => api.post("/me/notifications/read-all")),
+      payPenalty: (id) => call(() => api.post(`/penalties/${id}/pay`), "all"),
+      toggleFavorite: (bookId) => call(() => api.post(`/books/${bookId}/favorite`), "favorites"),
+      toggleWaitlist: (bookId) => call(() => api.post(`/books/${bookId}/waitlist`), "waitlist"),
+      readNotification: (id) => call(() => api.post(`/me/notifications/${id}/read`), "notifications"),
+      readAllNotifications: () => call(() => api.post("/me/notifications/read-all"), "notifications"),
       chatPdf: (bookId, question) => call(() => api.post(`/digital/${bookId}/chat`, { question }), false),
       quickSummary: (bookId) => call(() => api.get(`/digital/${bookId}/summary`), false),
       getProgress: (bookId) => call(() => api.get(`/books/${bookId}/progress`), false),
       saveProgress: (bookId, page) => call(() => api.put(`/books/${bookId}/progress`, { page }), false),
       getReviews: (bookId) => call(() => api.get(`/books/${bookId}/reviews`), false),
-      saveReview: (bookId, rating, comment) => call(() => api.post(`/books/${bookId}/reviews`, { rating, comment })),
+      saveReview: (bookId, rating, comment) => call(() => api.post(`/books/${bookId}/reviews`, { rating, comment }), "books"),
       downloadFile: async (path, filename, openTab = false) => {
         try {
           const blob = await api.blob(path);
@@ -189,35 +237,35 @@ export default function LibraryProvider({ children }) {
         if (ocrText) form.append("ocr_text", ocrText);
         return call(() => api.upload("/ai/analyze", form), false);
       },
-      publishBook: (form) => call(() => api.upload("/books", form)),
-      updateBook: (id, body) => call(() => api.put(`/books/${id}`, body)),
-      toggleBookVisibility: (id) => call(() => api.post(`/books/${id}/toggle-visibility`)),
-      deleteBook: (id) => call(() => api.del(`/books/${id}`)),
-      addCopies: (id, barcodes) => call(() => api.post(`/books/${id}/copies`, { barcodes })),
-      setCopyStatus: (copyId, status) => call(() => api.put(`/copies/${copyId}`, { status })),
-      deleteCopy: (copyId) => call(() => api.del(`/copies/${copyId}`)),
-      addUser: (payload) => call(() => api.post("/admin/users", payload)),
-      updateUser: (id, patch) => call(() => api.put(`/admin/users/${id}`, patch)),
-      deleteUser: (id) => call(() => api.del(`/admin/users/${id}`)),
-      addShelf: (payload) => call(() => api.post("/admin/shelves", payload)),
-      deleteShelf: (id) => call(() => api.del(`/admin/shelves/${id}`)),
-      addCategory: (name, parentId = null) => call(() => api.post("/admin/categories", { name, parentId })),
-      deleteCategory: (id) => call(() => api.del(`/admin/categories/${id}`)),
-      addHoliday: (date, name) => call(() => api.post("/admin/holidays", { date, name })),
-      deleteHoliday: (id) => call(() => api.del(`/admin/holidays/${id}`)),
-      updateConfig: (cfg) => call(async () => ({ ...(await api.put("/admin/settings", cfg)), message: "Đã lưu cấu hình hệ thống." })),
-      runScheduler: () => call(() => api.post("/admin/scheduler/run")),
-      createBookRequest: (payload) => call(() => api.post("/operations/requests", payload)),
-      reviewBookRequest: (id, status, staffNote) => call(() => api.put(`/operations/requests/${id}`, { status, staffNote })),
-      runAudit: (payload) => call(() => api.post("/operations/inventory/audit", payload)),
+      publishBook: (form) => call(() => api.upload("/books", form), "books"),
+      updateBook: (id, body) => call(() => api.put(`/books/${id}`, body), "books"),
+      toggleBookVisibility: (id) => call(() => api.post(`/books/${id}/toggle-visibility`), "books"),
+      deleteBook: (id) => call(() => api.del(`/books/${id}`), "books"),
+      addCopies: (id, barcodes) => call(() => api.post(`/books/${id}/copies`, { barcodes }), "books"),
+      setCopyStatus: (copyId, status) => call(() => api.put(`/copies/${copyId}`, { status }), "books"),
+      deleteCopy: (copyId) => call(() => api.del(`/copies/${copyId}`), "books"),
+      addUser: (payload) => call(() => api.post("/admin/users", payload), "users"),
+      updateUser: (id, patch) => call(() => api.put(`/admin/users/${id}`, patch), "users"),
+      deleteUser: (id) => call(() => api.del(`/admin/users/${id}`), "users"),
+      addShelf: (payload) => call(() => api.post("/admin/shelves", payload), "meta"),
+      deleteShelf: (id) => call(() => api.del(`/admin/shelves/${id}`), "meta"),
+      addCategory: (name, parentId = null) => call(() => api.post("/admin/categories", { name, parentId }), "meta"),
+      deleteCategory: (id) => call(() => api.del(`/admin/categories/${id}`), "meta"),
+      addHoliday: (date, name) => call(() => api.post("/admin/holidays", { date, name }), "meta"),
+      deleteHoliday: (id) => call(() => api.del(`/admin/holidays/${id}`), "meta"),
+      updateConfig: (cfg) => call(async () => ({ ...(await api.put("/admin/settings", cfg)), message: "Đã lưu cấu hình hệ thống." }), "meta"),
+      runScheduler: () => call(() => api.post("/admin/scheduler/run"), "all"),
+      createBookRequest: (payload) => call(() => api.post("/operations/requests", payload), "requests"),
+      reviewBookRequest: (id, status, staffNote) => call(() => api.put(`/operations/requests/${id}`, { status, staffNote }), "requests"),
+      runAudit: (payload) => call(() => api.post("/operations/inventory/audit", payload), "audits"),
       checkClearance: (userId) => call(() => api.get(`/operations/clearance/${userId}`), false),
-      createSpace: (payload) => call(() => api.post("/operations/spaces", payload)),
-      bookSpace: (resourceId, payload) => call(() => api.post(`/operations/spaces/${resourceId}/book`, payload)),
-      checkinSpace: (bookingId) => call(() => api.post(`/operations/spaces/bookings/${bookingId}/checkin`)),
-      checkoutSpace: (bookingId) => call(() => api.post(`/operations/spaces/bookings/${bookingId}/checkout`)),
+      createSpace: (payload) => call(() => api.post("/operations/spaces", payload), "spaces"),
+      bookSpace: (resourceId, payload) => call(() => api.post(`/operations/spaces/${resourceId}/book`, payload), "spaces"),
+      checkinSpace: (bookingId) => call(() => api.post(`/operations/spaces/bookings/${bookingId}/checkin`), "spaces"),
+      checkoutSpace: (bookingId) => call(() => api.post(`/operations/spaces/bookings/${bookingId}/checkout`), "spaces"),
       refresh: loadAll,
     };
-  }, [loadAll, role]);
+  }, [loadAll, refreshScope, role]);
 
   const value = useMemo(
     () => ({ ...data, currentUser, ready, actions, notify, run, toasts, dismissToast }),

@@ -545,9 +545,20 @@ function NumField({ label, value, onChange, suffix, step = 1 }) {
   return (
     <div>
       <label className={labelCls}>{label}</label>
-      <div className="relative">
-        <input type="number" min={0} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} className={inputCls} />
-        {suffix && <span className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-xs text-slate-400">{suffix}</span>}
+      <div className="flex overflow-hidden rounded-xl border border-slate-200 bg-white transition focus-within:border-red-500 focus-within:ring-4 focus-within:ring-red-100">
+        <input
+          type="number"
+          min={0}
+          step={step}
+          value={value}
+          onChange={(e) => onChange(Number(e.target.value))}
+          className="w-full min-w-0 px-3.5 py-2.5 text-sm font-semibold text-slate-800 outline-none"
+        />
+        {suffix && (
+          <span className="flex shrink-0 items-center border-l border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-500">
+            {suffix}
+          </span>
+        )}
       </div>
     </div>
   );
@@ -582,33 +593,55 @@ function ConfigSection() {
         }
       />
       <div className="grid gap-6 xl:grid-cols-2">
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-          <p className="mb-4 font-bold text-slate-900">Hạn mức mượn & Gia hạn</p>
-          <div className="grid grid-cols-2 gap-4">
-            <NumField label="Sinh viên – số cuốn" value={c.studentLimit} onChange={(v) => set("studentLimit", v)} suffix="cuốn" />
-            <NumField label="Sinh viên – thời hạn" value={c.studentDays} onChange={(v) => set("studentDays", v)} suffix="ngày" />
-            <NumField label="Sinh viên – gia hạn thêm" value={c.studentRenewDays} onChange={(v) => set("studentRenewDays", v)} suffix="ngày" />
-            <NumField label="Giảng viên – số cuốn" value={c.lecturerLimit} onChange={(v) => set("lecturerLimit", v)} suffix="cuốn" />
-            <NumField label="Giảng viên – thời hạn" value={c.lecturerDays} onChange={(v) => set("lecturerDays", v)} suffix="ngày" />
-            <NumField label="Giảng viên – gia hạn thêm" value={c.lecturerRenewDays} onChange={(v) => set("lecturerRenewDays", v)} suffix="ngày" />
+        <section className="space-y-5 rounded-3xl border border-slate-200/80 bg-white p-6 shadow-sm">
+          <div className="border-b border-slate-100 pb-3">
+            <p className="text-base font-extrabold text-slate-900">Hạn mức mượn & Gia hạn</p>
+            <p className="text-xs text-slate-500">Tách riêng chính sách giữa Sinh viên và Giảng viên</p>
+          </div>
+
+          <div className="rounded-2xl border border-red-100 bg-red-50/40 p-4">
+            <p className="mb-3 text-xs font-extrabold uppercase tracking-wide text-red-800">1. Đối tượng Sinh viên</p>
+            <div className="grid gap-4 sm:grid-cols-3">
+              <NumField label="Số cuốn tối đa" value={c.studentLimit} onChange={(v) => set("studentLimit", v)} suffix="cuốn" />
+              <NumField label="Thời hạn mượn" value={c.studentDays} onChange={(v) => set("studentDays", v)} suffix="ngày" />
+              <NumField label="Gia hạn thêm" value={c.studentRenewDays} onChange={(v) => set("studentRenewDays", v)} suffix="ngày" />
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4">
+            <p className="mb-3 text-xs font-extrabold uppercase tracking-wide text-slate-700">2. Đối tượng Giảng viên</p>
+            <div className="grid gap-4 sm:grid-cols-3">
+              <NumField label="Số cuốn tối đa" value={c.lecturerLimit} onChange={(v) => set("lecturerLimit", v)} suffix="cuốn" />
+              <NumField label="Thời hạn mượn" value={c.lecturerDays} onChange={(v) => set("lecturerDays", v)} suffix="ngày" />
+              <NumField label="Gia hạn thêm" value={c.lecturerRenewDays} onChange={(v) => set("lecturerRenewDays", v)} suffix="ngày" />
+            </div>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
             <NumField label="Số lần gia hạn tối đa" value={c.maxRenewals} onChange={(v) => set("maxRenewals", v)} suffix="lần" />
-            <NumField label="Hiệu lực giữ chỗ" value={c.reservationHours} onChange={(v) => set("reservationHours", v)} suffix="giờ" />
+            <NumField label="Hiệu lực giữ chỗ sách" value={c.reservationHours} onChange={(v) => set("reservationHours", v)} suffix="giờ" />
           </div>
         </section>
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-          <p className="mb-4 font-bold text-slate-900">Mức phạt & Bản quyền số</p>
-          <div className="grid grid-cols-2 gap-4">
+
+        <section className="space-y-5 rounded-3xl border border-slate-200/80 bg-white p-6 shadow-sm">
+          <div className="border-b border-slate-100 pb-3">
+            <p className="text-base font-extrabold text-slate-900">Mức phạt & Bản quyền số</p>
+            <p className="text-xs text-slate-500">Áp dụng tự động khi trả trễ, hư hỏng/mất sách và đọc tài liệu số</p>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
             <NumField label="Trễ hạn mỗi ngày" value={c.lateFeePerDay} onChange={(v) => set("lateFeePerDay", v)} suffix="đ/ngày" step={500} />
             <NumField label="Mất sách – hệ số giá bìa" value={c.lostMultiplier} onChange={(v) => set("lostMultiplier", v)} suffix="×" step={0.5} />
             <NumField label="Đền sách mới – phí xử lý" value={c.lostReplaceFee} onChange={(v) => set("lostReplaceFee", v)} suffix="đ" step={1000} />
             <NumField label="Hư hỏng – % giá bìa" value={c.damagedPercent} onChange={(v) => set("damagedPercent", v)} suffix="%" />
-            <NumField label="Bản Hạn chế – số trang xem trước" value={c.restrictedPreviewPages} onChange={(v) => set("restrictedPreviewPages", v)} suffix="trang" />
+            <div className="sm:col-span-2">
+              <NumField label="Tài liệu số mức Hạn chế – số trang xem trước" value={c.restrictedPreviewPages} onChange={(v) => set("restrictedPreviewPages", v)} suffix="trang" />
+            </div>
           </div>
         </section>
 
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm xl:col-span-2">
-          <p className="mb-4 flex items-center gap-2 font-bold text-slate-900">
-            <Cpu size={16} className="text-violet-600" /> Tham số AI & Vector Database
+        <section className="rounded-3xl border border-slate-200/80 bg-white p-6 shadow-sm xl:col-span-2">
+          <p className="mb-4 flex items-center gap-2 text-base font-extrabold text-slate-900">
+            <Cpu size={18} className="text-red-700" /> Tham số AI & Vector Database
           </p>
           <div className="grid gap-6 md:grid-cols-3">
             <div>
@@ -617,7 +650,7 @@ function ConfigSection() {
             </div>
             <div>
               <label className={labelCls}>
-                Confidence Threshold (Biên mục): <span className="text-blue-700">{Math.round(c.confidenceThreshold * 100)}%</span>
+                Confidence Threshold (Biên mục): <span className="text-red-700">{Math.round(c.confidenceThreshold * 100)}%</span>
               </label>
               <input
                 type="range"
@@ -627,12 +660,12 @@ function ConfigSection() {
                 value={c.confidenceThreshold}
                 onChange={(e) => set("confidenceThreshold", Number(e.target.value))}
                 style={{ "--fill": `${((c.confidenceThreshold - 0.3) / 0.65) * 100}%` }}
-                className="range-blue w-full"
+                className="range-blue mt-2 w-full"
               />
             </div>
             <div>
               <label className={labelCls}>
-                Ngưỡng Cosine (Tìm kiếm ngữ nghĩa): <span className="text-blue-700">{Math.round(c.semanticMinScore * 100)}%</span>
+                Ngưỡng Cosine (Tìm kiếm ngữ nghĩa): <span className="text-red-700">{Math.round(c.semanticMinScore * 100)}%</span>
               </label>
               <input
                 type="range"
@@ -642,7 +675,7 @@ function ConfigSection() {
                 value={c.semanticMinScore}
                 onChange={(e) => set("semanticMinScore", Number(e.target.value))}
                 style={{ "--fill": `${((c.semanticMinScore - 0.01) / 0.49) * 100}%` }}
-                className="range-blue w-full"
+                className="range-blue mt-2 w-full"
               />
             </div>
           </div>
