@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeftRight, Cpu, LoaderCircle, Search, Sparkles, TriangleAlert } from "lucide-react";
+import { ArrowLeft, ArrowLeftRight, Cpu, LoaderCircle, Search, Sparkles, TriangleAlert, X } from "lucide-react";
 import BookCard from "../../components/BookCard";
 import { EmptyState } from "../../components/ui";
 import { useLibrary } from "../../context/libraryContext";
@@ -83,10 +83,26 @@ export default function HomePage({ onOpenCatalog, onRead }) {
             <div className="flex overflow-hidden rounded-2xl bg-white shadow-2xl ring-4 ring-white/10">
               <input
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  if (!e.target.value.trim()) setResult(null);
+                }}
                 placeholder={mode === "semantic" ? "Mô tả nội dung bạn cần, ví dụ: sách về trí tuệ nhân tạo và học máy…" : "Nhập nhan đề, tác giả, năm xuất bản…"}
                 className="flex-1 px-5 py-4 text-base text-slate-900 outline-none placeholder:text-slate-400"
               />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery("");
+                    setResult(null);
+                  }}
+                  title="Xóa tìm kiếm"
+                  className="px-3 text-slate-400 transition hover:text-red-700"
+                >
+                  <X size={18} />
+                </button>
+              )}
               <button
                 type="submit"
                 className="flex items-center gap-2 bg-gradient-to-r from-red-700 to-rose-600 px-6 font-semibold text-white transition hover:from-red-800 hover:to-rose-700"
@@ -124,10 +140,22 @@ export default function HomePage({ onOpenCatalog, onRead }) {
 
         {result && !loading ? (
           <section className="mb-12">
-            <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-xl font-extrabold tracking-tight text-slate-900">
-                {shown.length} kết quả cho “{result.q}”
-              </h2>
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery("");
+                    setResult(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-white px-3.5 py-2 text-xs font-bold text-red-700 shadow-sm transition hover:bg-red-50"
+                >
+                  <ArrowLeft size={14} /> Quay về trang chủ
+                </button>
+                <h2 className="text-xl font-extrabold tracking-tight text-slate-900">
+                  {shown.length} kết quả cho “{result.q}”
+                </h2>
+              </div>
               <p className="flex items-center gap-2 text-xs text-slate-500">
                 {result.mode === "semantic" ? (
                   <>

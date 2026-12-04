@@ -22,6 +22,7 @@ import { warmupServer } from "./services/api";
 
 function ReaderPortal() {
   const [page, setPage] = useState("home");
+  const [homeKey, setHomeKey] = useState(0);
   const [category, setCategory] = useState(null);
   const [reading, setReading] = useState(null);
 
@@ -30,11 +31,22 @@ function ReaderPortal() {
     setPage("catalog");
   };
 
+  const navigate = (p) => {
+    if (p === "home") {
+      setPage("home");
+      setHomeKey((k) => k + 1);
+    } else if (p === "catalog") {
+      openCatalog(null);
+    } else {
+      setPage(p);
+    }
+  };
+
   return (
     <>
-      <Header page={page} onNavigate={(p) => (p === "catalog" ? openCatalog(null) : setPage(p))} />
+      <Header page={page} onNavigate={navigate} />
       <main>
-        {page === "home" && <HomePage onOpenCatalog={openCatalog} onRead={setReading} />}
+        {page === "home" && <HomePage key={homeKey} onOpenCatalog={openCatalog} onRead={setReading} />}
         {page === "catalog" && <CatalogPage key={category || "all"} initialCategory={category} onRead={setReading} />}
         {page === "my" && <MyLibraryPage onRead={setReading} />}
       </main>

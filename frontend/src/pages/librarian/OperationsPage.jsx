@@ -1,6 +1,6 @@
 import { useState } from "react";
 import {
-  Camera, CheckCircle2, ClipboardList, FilePlus2, GraduationCap, KeyRound, Laptop, Plus, Printer, UsersRound, Wrench, XCircle,
+  Camera, CheckCircle2, ClipboardList, Download, FilePlus2, GraduationCap, KeyRound, Laptop, PackageCheck, Plus, Printer, Search, ShoppingCart, Trash2, TriangleAlert, UsersRound, Wrench, XCircle,
 } from "lucide-react";
 import BarcodeScannerModal from "../../components/BarcodeScannerModal";
 import { EmptyState, PageHeader, Pill, Tabs } from "../../components/ui";
@@ -38,54 +38,274 @@ export default function OperationsPage() {
   );
 }
 
-/* ==================== 1. ĐỀ XUẤT BỔ SUNG SÁCH ==================== */
-function RequestsTab() {
-  const { bookRequests, actions, run } = useLibrary();
-  const [notes, setNotes] = useState({});
+/* ==================== 1. ĐỀ XUẤT BỔ SUNG SÁCH (ACQUISITIONS) ==================== */
+const STEP_ORDER = ["PENDING", "APPROVED", "ORDERED", "RECEIVED"];
 
-  if (!bookRequests.length) {
-    return <EmptyState icon={FilePlus2} title="Chưa có đề xuất bổ sung sách nào" hint="Độc giả / Giảng viên gửi yêu cầu tại mục Thư viện của tôi → Đề xuất mua sách." />;
-  }
+function exportCsv(filename, headers, rows) {
+  const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const csv = "\uFEFF" + [headers.map(esc).join(","), ...rows.map((r) => r.map(esc).join(","))].join("\r\n");
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+function RequestsTab() {
+  const { bookRequests, books, actions, run } = useLibrary();
+  const [notes, setNotes] = useState({});
+  const [statusFilter, setStatusFilter] = useState("ALL");
+  const [q, setQ] = useState("");
+  const [showNew, setShowNew] = useState(false);
+  const [newReq, setNewReq] = useState({ title: "", author: "", year: "", reason: "" });
+
+  const filtered = bookRequests.filter((r) => {
+    if (statusFilter !== "ALL" && r.status !== statusFilter) return false;
+    if (!q.trim()) return true;
+    return `${r.title} ${r.author} ${r.userName} ${r.userCode}`.toLowerCase().includes(q.toLowerCase());
+  });
+
+  const submitNew = async (e) => {
+    e.preventDefault();
+    if (!newReq.title.trim()) return;
+    const res = await run(
+      actions.createBookRequest({
+        title: newReq.title.trim(),
+        author: newReq.author.trim(),
+        year: newReq.year ? Number(newReq.year) : null,
+        reason: newReq.reason.trim() || "Đề xuất bổ sung bởi Thủ thư",
+      }),
+    );
+    if (res.ok) {
+      setNewReq({ title: "", author: "", year: "", reason: "" });
+      setShowNew(false);
+    }
+  };
+
+  const exportPurchaseList = () => {
+    const list = filtered.length ? filtered : bookRequests;
+    exportCsv(
+      "danh-sach-de-xuat-mua-sach.csv",
+      ["Mã", "Nhan đề", "Tác giả", "Năm XB", "Người đề xuất", "Mã số", "Trạng thái", "Lý do", "Ghi chú Thủ thư"],
+      list.map((r) => [
+        `DX-${r.id}`,
+        r.title,
+        r.author || "",
+        r.year || "",
+        r.userName,
+        r.userCode,
+        REQ_META[r.status]?.label || r.status,
+        r.reason || "",
+        r.staffNote || "",
+      ]),
+    );
+  };
+
+  const findDuplicate = (title) => {
+    const t = (title || "").trim().toLowerCase();
+    if (t.length < 4) return null;
+    return books.find((b) => b.title.toLowerCase().includes(t) || t.includes(b.title.toLowerCase()));
+  };
+
   return (
-    <div className="space-y-3">
-      {bookRequests.map((r) => {
-        const m = REQ_META[r.status] || REQ_META.PENDING;
-        return (
-          <div key={r.id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <p className="font-bold text-slate-900">{r.title}</p>
-                  <Pill className={m.cls}>{m.label}</Pill>
-                </div>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  {[r.author, r.year].filter(Boolean).join(" · ") || "Chưa rõ tác giả"} — Đề xuất bởi <b>{r.userName}</b> ({TYPE_LABEL[r.userType]} · {r.userCode}) · {formatDateTime(r.createdAt)}
-                </p>
-                {r.reason && <p className="mt-2 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-700">Lý do: {r.reason}</p>}
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  value={notes[r.id] ?? r.staffNote ?? ""}
-                  onChange={(e) => setNotes((n) => ({ ...n, [r.id]: e.target.value }))}
-                  placeholder="Ghi chú phản hồi…"
-                  className={`${inputCls} !w-52 !py-1.5 !text-xs`}
-                />
-                <select
-                  value={r.status}
-                  onChange={(e) => run(actions.reviewBookRequest(r.id, e.target.value, notes[r.id] ?? r.staffNote ?? ""))}
-                  className={`${inputCls} !w-40 !py-1.5 !text-xs font-semibold`}
-                >
-                  {Object.entries(REQ_META).map(([k, v]) => (
-                    <option key={k} value={k}>
-                      {v.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
+    <div className="space-y-5">
+      {/* Thanh tổng quan & thao tác nhanh */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-100 bg-white p-4 shadow-sm">
+        <div className="flex flex-wrap gap-1.5">
+          <button
+            onClick={() => setStatusFilter("ALL")}
+            className={`rounded-full px-3 py-1.5 text-xs font-bold transition ${statusFilter === "ALL" ? "bg-red-700 text-white" : "bg-slate-100 text-slate-600 hover:bg-red-50 hover:text-red-700"}`}
+          >
+            Tất cả ({bookRequests.length})
+          </button>
+          {Object.entries(REQ_META).map(([k, v]) => {
+            const cnt = bookRequests.filter((r) => r.status === k).length;
+            return (
+              <button
+                key={k}
+                onClick={() => setStatusFilter(k)}
+                className={`rounded-full px-3 py-1.5 text-xs font-bold transition ${statusFilter === k ? "bg-red-700 text-white" : "bg-slate-100 text-slate-600 hover:bg-red-50 hover:text-red-700"}`}
+              >
+                {v.label} ({cnt})
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Tìm tên sách, người đề xuất…"
+              className={`${inputCls} !w-56 !py-1.5 !pl-8 !text-xs`}
+            />
           </div>
-        );
-      })}
+          <button type="button" onClick={() => setShowNew((v) => !v)} className={`${btnPrimary} !py-1.5 !text-xs`}>
+            <Plus size={14} /> Tạo đề xuất mua
+          </button>
+          <button
+            type="button"
+            disabled={!bookRequests.length}
+            onClick={exportPurchaseList}
+            className={`${btnSecondary} !py-1.5 !text-xs`}
+          >
+            <Download size={14} /> Xuất Excel duyệt mua
+          </button>
+        </div>
+      </div>
+
+      {/* Form Thủ thư tự tạo đề xuất bổ sung */}
+      {showNew && (
+        <form onSubmit={submitNew} className="grid gap-3 rounded-2xl border border-red-200 bg-red-50/40 p-5 shadow-sm sm:grid-cols-6">
+          <p className="col-span-full text-sm font-extrabold text-red-900">Tạo phiếu đề xuất bổ sung sách mới</p>
+          <input
+            required
+            value={newReq.title}
+            onChange={(e) => setNewReq({ ...newReq, title: e.target.value })}
+            placeholder="Nhan đề sách cần mua *"
+            className={`${inputCls} sm:col-span-2`}
+          />
+          <input
+            value={newReq.author}
+            onChange={(e) => setNewReq({ ...newReq, author: e.target.value })}
+            placeholder="Tác giả"
+            className={inputCls}
+          />
+          <input
+            type="number"
+            value={newReq.year}
+            onChange={(e) => setNewReq({ ...newReq, year: e.target.value })}
+            placeholder="Năm XB"
+            className={inputCls}
+          />
+          <input
+            value={newReq.reason}
+            onChange={(e) => setNewReq({ ...newReq, reason: e.target.value })}
+            placeholder="Lý do / Môn học sử dụng"
+            className={inputCls}
+          />
+          <button type="submit" className={btnPrimary}>
+            Lưu đề xuất
+          </button>
+        </form>
+      )}
+
+      {!filtered.length ? (
+        <EmptyState
+          icon={FilePlus2}
+          title={bookRequests.length ? "Không có đề xuất nào khớp bộ lọc" : "Chưa có đề xuất bổ sung sách nào"}
+          hint="Độc giả / Giảng viên gửi yêu cầu tại mục Thư viện của tôi → Đề xuất mua sách, hoặc Thủ thư bấm 'Tạo đề xuất mua' ở trên."
+        />
+      ) : (
+        <div className="space-y-4">
+          {filtered.map((r) => {
+            const m = REQ_META[r.status] || REQ_META.PENDING;
+            const dup = findDuplicate(r.title);
+            const curNote = notes[r.id] ?? r.staffNote ?? "";
+            const stepIdx = STEP_ORDER.indexOf(r.status);
+            return (
+              <div key={r.id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-red-200">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-xs font-bold text-slate-600">DX-{r.id}</span>
+                      <p className="text-base font-extrabold text-slate-900">{r.title}</p>
+                      <Pill className={m.cls}>{m.label}</Pill>
+                    </div>
+                    <p className="mt-1 text-xs text-slate-500">
+                      {[r.author, r.year].filter(Boolean).join(" · ") || "Chưa rõ tác giả"} — Đề xuất bởi <b>{r.userName}</b> ({TYPE_LABEL[r.userType]} · {r.userCode}) · {formatDateTime(r.createdAt)}
+                    </p>
+                    {r.reason && <p className="mt-2 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-700"><b>Lý do:</b> {r.reason}</p>}
+                    {dup && (
+                      <p className="mt-2 inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800">
+                        <TriangleAlert size={14} /> Lưu ý: Kho hiện đã có đầu sách tương tự “{dup.title}” ({dup.counts?.total || 0} bản giấy).
+                      </p>
+                    )}
+
+                    {/* Thanh tiến trình quy trình duyệt mua 4 bước */}
+                    {r.status !== "REJECTED" && (
+                      <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px]">
+                        {STEP_ORDER.map((st, idx) => {
+                          const done = stepIdx >= idx;
+                          return (
+                            <span
+                              key={st}
+                              className={`rounded-full px-2.5 py-0.5 font-semibold ${done ? "bg-red-50 text-red-700 ring-1 ring-red-200" : "bg-slate-100 text-slate-400"}`}
+                            >
+                              {idx + 1}. {REQ_META[st].label}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Khu vực phản hồi & nút chuyển trạng thái 1 chạm */}
+                  <div className="flex w-full flex-col gap-2 lg:w-80">
+                    <input
+                      value={curNote}
+                      onChange={(e) => setNotes((n) => ({ ...n, [r.id]: e.target.value }))}
+                      placeholder="Ghi chú gửi tới độc giả (VD: Đã duyệt đợt Q2)…"
+                      className={`${inputCls} !py-2 !text-xs`}
+                    />
+                    <div className="flex flex-wrap gap-2">
+                      {r.status === "PENDING" && (
+                        <>
+                          <button
+                            onClick={() => run(actions.reviewBookRequest(r.id, "APPROVED", curNote || "Thư viện đã duyệt đề xuất mua sách này."))}
+                            className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white transition hover:bg-emerald-700"
+                          >
+                            <CheckCircle2 size={14} /> Duyệt mua
+                          </button>
+                          <button
+                            onClick={() => run(actions.reviewBookRequest(r.id, "REJECTED", curNote || "Chưa phù hợp danh mục bổ sung kỳ này."))}
+                            className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 transition hover:bg-rose-100"
+                          >
+                            <XCircle size={14} /> Từ chối
+                          </button>
+                        </>
+                      )}
+                      {r.status === "APPROVED" && (
+                        <button
+                          onClick={() => run(actions.reviewBookRequest(r.id, "ORDERED", curNote || "Đã gửi đơn đặt hàng nhà xuất bản."))}
+                          className={`${btnPrimary} w-full !py-2 !text-xs`}
+                        >
+                          <ShoppingCart size={14} /> Đánh dấu Đã đặt hàng
+                        </button>
+                      )}
+                      {r.status === "ORDERED" && (
+                        <button
+                          onClick={() => run(actions.reviewBookRequest(r.id, "RECEIVED", curNote || "Sách đã về kho và đang biên mục lên kệ."))}
+                          className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white transition hover:bg-emerald-700"
+                        >
+                          <PackageCheck size={14} /> Xác nhận Đã nhập kho
+                        </button>
+                      )}
+                      {r.status === "RECEIVED" && (
+                        <p className="w-full rounded-xl bg-emerald-50 px-3 py-2 text-center text-xs font-semibold text-emerald-700">
+                          ✓ Đã nhập kho — Vào “Biên mục AI” để đưa lên kệ
+                        </p>
+                      )}
+                      {r.status === "REJECTED" && (
+                        <button
+                          onClick={() => run(actions.reviewBookRequest(r.id, "PENDING", curNote))}
+                          className={`${btnSecondary} w-full !py-1.5 !text-xs`}
+                        >
+                          Mở lại xét duyệt
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -98,13 +318,20 @@ function InventoryTab() {
   const [note, setNote] = useState("");
   const [scanOpen, setScanOpen] = useState(false);
   const [lastResult, setLastResult] = useState(null);
+  const [copyQuery, setCopyQuery] = useState("");
+  const [copyFilter, setCopyFilter] = useState("ISSUE"); // ISSUE | ALL
 
   const selectedShelf = shelves.some((s) => s.id === Number(shelfId)) ? Number(shelfId) : shelves[0]?.id || "";
-  const maintenanceCopies = books.flatMap((b) =>
-    (b.copies || [])
-      .filter((c) => ["DAMAGED", "MAINTENANCE", "WEEDED"].includes(c.status))
-      .map((c) => ({ ...c, title: b.title })),
-  );
+  const expectedOnShelf = books
+    .filter((b) => b.shelfId === Number(selectedShelf))
+    .flatMap((b) => (b.copies || []).filter((c) => c.status === "AVAILABLE").map((c) => ({ ...c, title: b.title })));
+
+  const allCopies = books.flatMap((b) => (b.copies || []).map((c) => ({ ...c, title: b.title, shelfLabel: b.shelfLabel })));
+  const shownCopies = allCopies.filter((c) => {
+    if (copyFilter === "ISSUE" && !["DAMAGED", "MAINTENANCE", "WEEDED"].includes(c.status)) return false;
+    if (!copyQuery.trim()) return true;
+    return `${c.barcode} ${c.title} ${c.status}`.toLowerCase().includes(copyQuery.toLowerCase());
+  });
 
   const submitAudit = async (e) => {
     e.preventDefault();
@@ -125,7 +352,12 @@ function InventoryTab() {
     <div className="space-y-6">
       <div className="grid gap-6 lg:grid-cols-2">
         <form onSubmit={submitAudit} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-          <p className="font-bold text-slate-900">Kiểm kê định kỳ theo kệ (Stocktaking)</p>
+          <div className="flex items-center justify-between">
+            <p className="font-extrabold text-slate-900">Kiểm kê định kỳ theo kệ (Stocktaking)</p>
+            <span className="rounded-full bg-red-50 px-2.5 py-0.5 text-xs font-bold text-red-700">
+              Kỳ vọng: {expectedOnShelf.length} bản
+            </span>
+          </div>
           <div>
             <label className={labelCls}>Chọn kệ cần kiểm kê</label>
             <select value={selectedShelf} onChange={(e) => setShelfId(e.target.value)} className={inputCls}>
@@ -137,11 +369,40 @@ function InventoryTab() {
               ))}
             </select>
           </div>
+
+          {expectedOnShelf.length > 0 && (
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <div className="mb-1.5 flex items-center justify-between text-xs">
+                <span className="font-semibold text-slate-600">Bản sao đang kỳ vọng trên kệ này:</span>
+                <button
+                  type="button"
+                  onClick={() => setRawCodes(expectedOnShelf.map((c) => c.barcode).join("\n"))}
+                  className="font-bold text-red-700 hover:underline"
+                >
+                  Điền nhanh tất cả ({expectedOnShelf.length})
+                </button>
+              </div>
+              <div className="flex max-h-20 flex-wrap gap-1.5 overflow-y-auto">
+                {expectedOnShelf.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => setRawCodes((cur) => (cur.includes(c.barcode) ? cur : cur.trim() ? `${cur.trim()}\n${c.barcode}` : c.barcode))}
+                    className="rounded-md border border-slate-200 bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700 hover:border-red-300 hover:text-red-700"
+                    title={c.title}
+                  >
+                    + {c.barcode}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div>
             <div className="mb-1.5 flex items-center justify-between">
-              <label className="text-xs font-semibold uppercase tracking-wide text-slate-500">Danh sách mã cá biệt quét được trên kệ</label>
-              <button type="button" onClick={() => setScanOpen(true)} className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline">
-                <Camera size={14} /> Quét thêm bằng Webcam
+              <label className="text-xs font-bold uppercase tracking-wide text-slate-500">Danh sách mã cá biệt quét được trên kệ</label>
+              <button type="button" onClick={() => setScanOpen(true)} className="inline-flex items-center gap-1 text-xs font-bold text-red-700 hover:underline">
+                <Camera size={14} /> Quét bằng Webcam
               </button>
             </div>
             <textarea
@@ -170,9 +431,9 @@ function InventoryTab() {
 
         <div className="space-y-4">
           {lastResult && (
-            <div className="rounded-2xl border border-blue-200 bg-blue-50/70 p-5 text-sm">
-              <p className="font-bold text-blue-900">Kết quả đối chiếu vừa chạy</p>
-              <p className="mt-1 text-xs text-blue-800">
+            <div className="rounded-2xl border border-red-200 bg-red-50/70 p-5 text-sm">
+              <p className="font-extrabold text-red-900">Kết quả đối chiếu vừa chạy</p>
+              <p className="mt-1 text-xs text-slate-700">
                 Kỳ vọng trên kệ: <b>{lastResult.expectedCount}</b> · Quét được: <b>{lastResult.scannedCount}</b>
               </p>
               <p className="mt-2 text-xs text-rose-700">
@@ -185,31 +446,67 @@ function InventoryTab() {
           )}
 
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <p className="mb-3 flex items-center gap-2 font-bold text-slate-900">
-              <Wrench size={16} className="text-violet-600" /> Bảo trì, Hư hỏng & Thanh lọc ({maintenanceCopies.length})
-            </p>
-            {maintenanceCopies.length ? (
-              <div className="max-h-64 divide-y divide-slate-100 overflow-y-auto text-xs">
-                {maintenanceCopies.map((c) => (
-                  <div key={c.id} className="flex items-center gap-2 py-2">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <p className="flex items-center gap-2 font-extrabold text-slate-900">
+                <Wrench size={16} className="text-red-700" /> Bảo trì, Hư hỏng & Thanh lọc
+              </p>
+              <div className="flex gap-1 rounded-lg bg-slate-100 p-0.5 text-xs">
+                <button
+                  onClick={() => setCopyFilter("ISSUE")}
+                  className={`rounded-md px-2.5 py-1 font-bold ${copyFilter === "ISSUE" ? "bg-white text-red-700 shadow-xs" : "text-slate-500"}`}
+                >
+                  Đang xử lý
+                </button>
+                <button
+                  onClick={() => setCopyFilter("ALL")}
+                  className={`rounded-md px-2.5 py-1 font-bold ${copyFilter === "ALL" ? "bg-white text-red-700 shadow-xs" : "text-slate-500"}`}
+                >
+                  Toàn kho ({allCopies.length})
+                </button>
+              </div>
+            </div>
+
+            <div className="relative mb-3">
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                value={copyQuery}
+                onChange={(e) => setCopyQuery(e.target.value)}
+                placeholder="Tìm mã cá biệt hoặc tên sách để đưa đi bảo trì / thanh lọc…"
+                className={`${inputCls} !py-1.5 !pl-8 !text-xs`}
+              />
+            </div>
+
+            {shownCopies.length ? (
+              <div className="max-h-72 divide-y divide-slate-100 overflow-y-auto text-xs">
+                {shownCopies.map((c) => (
+                  <div key={c.id} className="flex flex-wrap items-center gap-2 py-2.5">
                     <span className="font-mono font-bold text-slate-800">{c.barcode}</span>
-                    <span className="flex-1 truncate text-slate-600">{c.title}</span>
+                    <span className="min-w-0 flex-1 truncate text-slate-600">{c.title}</span>
                     <Pill className={COPY_STATUS_STYLE[c.status]}>{c.status}</Pill>
-                    {c.status !== "AVAILABLE" && (
-                      <button onClick={() => run(actions.setCopyStatus(c.id, "AVAILABLE"))} className="text-emerald-700 hover:underline">
+                    {c.status !== "AVAILABLE" && c.status !== "BORROWED" && (
+                      <button onClick={() => run(actions.setCopyStatus(c.id, "AVAILABLE"))} className="font-bold text-emerald-700 hover:underline">
                         Về kệ
                       </button>
                     )}
-                    {c.status !== "WEEDED" && (
-                      <button onClick={() => run(actions.setCopyStatus(c.id, "WEEDED"))} className="text-rose-600 hover:underline">
-                        Thanh lý
+                    {c.status !== "MAINTENANCE" && c.status !== "BORROWED" && (
+                      <button onClick={() => run(actions.setCopyStatus(c.id, "MAINTENANCE"))} className="font-bold text-amber-700 hover:underline">
+                        Bảo trì
+                      </button>
+                    )}
+                    {c.status !== "WEEDED" && c.status !== "BORROWED" && (
+                      <button onClick={() => run(actions.setCopyStatus(c.id, "WEEDED"))} className="inline-flex items-center gap-0.5 font-bold text-rose-600 hover:underline">
+                        <Trash2 size={11} /> Thanh lọc
                       </button>
                     )}
                   </div>
                 ))}
               </div>
             ) : (
-              <p className="text-xs text-slate-400">Không có bản sao nào đang bảo trì, hư hỏng hoặc thanh lý.</p>
+              <p className="py-4 text-center text-xs text-slate-400">
+                {copyFilter === "ISSUE"
+                  ? "Chưa có bản sao nào đang hư hỏng/bảo trì. Bấm tab 'Toàn kho' để chọn sách đưa đi bảo trì hoặc thanh lọc."
+                  : "Chưa có bản sao sách giấy nào trong kho."}
+              </p>
             )}
           </div>
         </div>
@@ -217,7 +514,30 @@ function InventoryTab() {
 
       {audits.length > 0 && (
         <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-          <div className="border-b border-slate-100 px-5 py-3 text-sm font-bold text-slate-900">Lịch sử biên bản kiểm kê</div>
+          <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3">
+            <span className="text-sm font-extrabold text-slate-900">Lịch sử biên bản kiểm kê ({audits.length})</span>
+            <button
+              type="button"
+              onClick={() =>
+                exportCsv(
+                  "lich-su-kiem-ke-kho.csv",
+                  ["Thời gian", "Kệ", "Thủ thư", "Kỳ vọng", "Quét được", "Bản thiếu", "Bản xếp nhầm"],
+                  audits.map((a) => [
+                    formatDateTime(a.at),
+                    a.shelfCode,
+                    a.librarianName,
+                    a.expectedCount,
+                    a.scannedCount,
+                    a.missing.join("; "),
+                    a.misplaced.join("; "),
+                  ]),
+                )
+              }
+              className={`${btnSecondary} !py-1 !text-xs`}
+            >
+              <Download size={13} /> Xuất CSV
+            </button>
+          </div>
           <table className="w-full text-sm">
             <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
               <tr>
