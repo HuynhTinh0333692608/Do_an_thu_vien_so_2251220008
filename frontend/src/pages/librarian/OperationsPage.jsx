@@ -42,14 +42,41 @@ export default function OperationsPage() {
 /* ==================== 1. ĐỀ XUẤT BỔ SUNG SÁCH (ACQUISITIONS) ==================== */
 const STEP_ORDER = ["PENDING", "APPROVED", "ORDERED", "RECEIVED"];
 
-function exportCsv(filename, headers, rows) {
-  const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const csv = "\uFEFF" + [headers.map(esc).join(","), ...rows.map((r) => r.map(esc).join(","))].join("\r\n");
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+function exportExcel(filename, sheetTitle, headers, rows) {
+  const esc = (v) =>
+    String(v ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  const ths = headers
+    .map(
+      (h) =>
+        `<th style="background:#991B1B;color:#FFFFFF;font-weight:bold;border:1px solid #CBD5E1;padding:8px 10px;text-align:center;">${esc(h)}</th>`,
+    )
+    .join("");
+  const trs = rows
+    .map(
+      (r, idx) =>
+        `<tr style="background:${idx % 2 === 1 ? "#F8FAFC" : "#FFFFFF"};">` +
+        r
+          .map(
+            (cell) =>
+              `<td style="border:1px solid #CBD5E1;padding:6px 10px;mso-number-format:'\\@';vertical-align:top;">${esc(cell)}</td>`,
+          )
+          .join("") +
+        "</tr>",
+    )
+    .join("");
+  const html =
+    `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">` +
+    `<head><meta charset="utf-8" /><style>table{border-collapse:collapse;font-family:Arial,sans-serif;font-size:11pt;}</style></head>` +
+    `<body><h3 style="font-family:Arial,sans-serif;color:#991B1B;">${esc(sheetTitle)}</h3><table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table></body></html>`;
+  const blob = new Blob(["\uFEFF" + html], { type: "application/vnd.ms-excel;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = filename;
+  a.download = filename.endsWith(".xls") ? filename : `${filename}.xls`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
@@ -87,8 +114,9 @@ function RequestsTab() {
 
   const exportPurchaseList = () => {
     const list = filtered.length ? filtered : bookRequests;
-    exportCsv(
-      "danh-sach-de-xuat-mua-sach.csv",
+    exportExcel(
+      "danh-sach-de-xuat-mua-sach.xls",
+      "DANH SÁCH ĐỀ XUẤT BỔ SUNG / DUYỆT MUA SÁCH THƯ VIỆN",
       ["Mã", "Nhan đề", "Tác giả", "Năm XB", "Người đề xuất", "Mã số", "Trạng thái", "Lý do", "Ghi chú Thủ thư"],
       list.map((r) => [
         `DX-${r.id}`,
@@ -520,8 +548,9 @@ function InventoryTab() {
             <button
               type="button"
               onClick={() =>
-                exportCsv(
-                  "lich-su-kiem-ke-kho.csv",
+                exportExcel(
+                  "lich-su-kiem-ke-kho.xls",
+                  "LỊCH SỬ BIÊN BẢN KIỂM KÊ KHO SÁCH THƯ VIỆN",
                   ["Thời gian", "Kệ", "Thủ thư", "Kỳ vọng", "Quét được", "Bản thiếu", "Bản xếp nhầm"],
                   audits.map((a) => [
                     formatDateTime(a.at),
@@ -536,7 +565,7 @@ function InventoryTab() {
               }
               className={`${btnSecondary} !py-1 !text-xs`}
             >
-              <Download size={13} /> Xuất CSV
+              <Download size={13} /> Xuất Excel
             </button>
           </div>
           <table className="w-full text-sm">
