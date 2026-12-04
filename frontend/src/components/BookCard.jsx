@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { BellRing, BookOpen, CalendarClock, Eye, Heart, Lock, MapPin, Quote, Sparkles, Star, Ticket, Unlock } from "lucide-react";
 import { useLibrary } from "../context/libraryContext";
+import { assetUrl } from "../services/api";
 import { ACCESS_META, formatDateTime } from "../utils/helpers";
 import { btnPrimary, btnSecondary, categoryTone } from "../utils/styles";
 import { CitationModal, QuickSummaryModal, ReviewsModal } from "./BookExtraModals";
@@ -24,7 +25,7 @@ export default function BookCard({ book, score, snippet, reason, onRead }) {
     <article className="animate-fade-up group flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg">
       <div className="relative flex h-40 items-center justify-center overflow-hidden">
         {book.coverUrl ? (
-          <img src={book.coverUrl} alt={book.title} className="h-full w-full object-cover" />
+          <img src={assetUrl(book.coverUrl)} alt={book.title} className="h-full w-full object-cover" />
         ) : (
           <div
             className="flex h-full w-full items-center justify-center"

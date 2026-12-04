@@ -17,6 +17,7 @@ DB_PORT = int(_env("DB_PORT", "3306"))
 DB_USER = _env("DB_USER", "root")
 DB_PASSWORD = _env("DB_PASSWORD", "")
 DB_NAME = _env("DB_NAME", "thuvienso")
+DB_SSL = _env("DB_SSL", "false").lower() in ("1", "true", "yes")
 
 # DATABASE_URL (nếu đặt) sẽ ghi đè cấu hình MySQL – dùng cho kiểm thử.
 DATABASE_URL_OVERRIDE = _env("DATABASE_URL", "")

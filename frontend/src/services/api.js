@@ -1,6 +1,9 @@
 /* Lớp giao tiếp RESTful API (JSON) với Backend, kèm JWT Bearer Token. */
-const BASE = "/api";
+export const API_ORIGIN = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
+const BASE = `${API_ORIGIN}/api`;
 const TOKEN_KEY = "thuvien_token";
+
+export const assetUrl = (p) => (p && p.startsWith("/") ? `${API_ORIGIN}${p}` : p);
 
 export const getToken = () => localStorage.getItem(TOKEN_KEY);
 export const setToken = (t) => localStorage.setItem(TOKEN_KEY, t);
