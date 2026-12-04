@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Banknote, Camera, CircleCheck, CircleX, ClipboardCheck, Footprints, Printer, ScanLine, Ticket, Undo2, UserRound } from "lucide-react";
 import BarcodeScannerModal from "../../components/BarcodeScannerModal";
+import ReaderCodePicker from "../../components/ReaderCodePicker";
 import { EmptyState, PageHeader, Pill, Tabs } from "../../components/ui";
 import { useLibrary } from "../../context/libraryContext";
 import { CONDITION_OPTIONS, calcPenalty, formatCountdown, formatDate, formatDateTime, formatVND, readerLimits, useNow } from "../../utils/helpers";
@@ -106,13 +107,13 @@ function ReservationPickup() {
 
 function WalkIn() {
   const { readers, config, actions } = useLibrary();
-  const [userId, setUserId] = useState(readers[0]?.id || "");
+  const [userId, setUserId] = useState("");
   const [barcode, setBarcode] = useState("");
   const [scanOpen, setScanOpen] = useState(false);
   const [lookup, setLookup] = useState(null);
   const [result, setResult] = useState(null);
 
-  const selectedId = readers.some((r) => r.id === Number(userId)) ? Number(userId) : readers[0]?.id || "";
+  const selectedId = readers.some((r) => r.id === Number(userId)) ? Number(userId) : "";
   const user = readers.find((u) => u.id === selectedId);
   const { limit, days } = readerLimits(user, config);
 
@@ -124,6 +125,7 @@ function WalkIn() {
 
   const submit = async (e) => {
     e.preventDefault();
+    if (!selectedId) return setResult({ ok: false, message: "Vui lòng nhập và chọn Mã số độc giả (MSSV / Mã GV)." });
     const res = await actions.borrowWalkIn(selectedId, barcode);
     setResult(res);
     if (res.ok) {
@@ -133,22 +135,18 @@ function WalkIn() {
   };
 
   if (!readers.length) {
-    return <EmptyState icon={UserRound} title="Chưa có tài khoản độc giả nào" hint="Độc giả tự đăng ký trên màn hình đăng nhập hoặc Admin thêm trong Quản lý người dùng." />;
+    return <EmptyState icon={UserRound} title="Chưa có tài khoản độc giả nào" hint="Admin thêm tài khoản độc giả trong Quản lý người dùng." />;
   }
 
   return (
     <div className="grid gap-6 lg:grid-cols-2">
       <form onSubmit={submit} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-        <div>
-          <label className={labelCls}>Độc giả</label>
-          <select value={selectedId} onChange={(e) => setUserId(e.target.value)} className={inputCls}>
-            {readers.map((u) => (
-              <option key={u.id} value={u.id}>
-                {u.name} — {TYPE_LABEL[u.type]} ({u.code}){u.status === "locked" ? " 🔒 đình chỉ" : ""}
-              </option>
-            ))}
-          </select>
-        </div>
+        <ReaderCodePicker
+          readers={readers}
+          value={selectedId}
+          onChange={setUserId}
+          label="Nhập MSSV / Mã GV độc giả"
+        />
         {user && (
           <div className="flex items-center gap-3 rounded-xl bg-slate-50 p-3 text-xs text-slate-600">
             <UserRound size={16} className="text-blue-600" />

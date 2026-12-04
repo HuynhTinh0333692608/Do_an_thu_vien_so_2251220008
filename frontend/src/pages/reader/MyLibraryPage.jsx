@@ -24,7 +24,7 @@ const toDateParts = (d) => ({
 });
 
 const HOURS = Array.from({ length: 24 }, (_, i) => pad2(i));
-const MINUTES = ["00", "05", "10", "15", "20", "25", "30", "35", "40", "45", "50", "55"];
+const MINUTES = Array.from({ length: 60 }, (_, i) => pad2(i));
 
 /** Phiếu giữ chỗ, sách đang mượn (gia hạn), lịch sử, đề xuất mua sách, phòng máy 90p, yêu thích, phạt, lịch sử tìm kiếm. */
 export default function MyLibraryPage({ onRead }) {

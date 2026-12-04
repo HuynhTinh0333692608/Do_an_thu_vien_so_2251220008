@@ -3,6 +3,7 @@ import {
   Camera, CheckCircle2, ClipboardList, Download, FilePlus2, GraduationCap, KeyRound, Laptop, PackageCheck, Plus, Printer, Search, ShoppingCart, Trash2, TriangleAlert, UsersRound, Wrench, XCircle,
 } from "lucide-react";
 import BarcodeScannerModal from "../../components/BarcodeScannerModal";
+import ReaderCodePicker from "../../components/ReaderCodePicker";
 import { EmptyState, PageHeader, Pill, Tabs } from "../../components/ui";
 import { useLibrary } from "../../context/libraryContext";
 import { formatCountdown, formatDateTime, useNow } from "../../utils/helpers";
@@ -574,12 +575,12 @@ function InventoryTab() {
 /* ==================== 3. XÁC NHẬN RA TRƯỜNG (LIBRARY CLEARANCE) ==================== */
 function ClearanceTab() {
   const { readers, actions, run } = useLibrary();
-  const [userId, setUserId] = useState(readers[0]?.id || "");
+  const [userId, setUserId] = useState("");
   const [info, setInfo] = useState(null);
 
-  const selectedId = readers.some((r) => r.id === Number(userId)) ? Number(userId) : readers[0]?.id || "";
+  const selectedId = readers.some((r) => r.id === Number(userId)) ? Number(userId) : "";
   const check = async () => {
-    if (!selectedId) return;
+    if (!selectedId) return run({ ok: false, message: "Vui lòng nhập và chọn Mã số sinh viên / giảng viên." });
     const r = await run(actions.checkClearance(selectedId));
     if (r.ok) setInfo(r.data);
   };
@@ -591,15 +592,19 @@ function ClearanceTab() {
       <p className="text-sm text-slate-600">
         Kiểm tra điều kiện <b>không nợ sách, không giữ chỗ, không nợ tiền phạt</b> để cấp Giấy xác nhận hoàn thành nghĩa vụ thư viện cho sinh viên ra trường / bảo lưu.
       </p>
-      <div className="flex flex-wrap gap-3">
-        <select value={selectedId} onChange={(e) => setUserId(e.target.value)} className={`${inputCls} flex-1`}>
-          {readers.map((u) => (
-            <option key={u.id} value={u.id}>
-              {u.name} — {TYPE_LABEL[u.type]} ({u.code})
-            </option>
-          ))}
-        </select>
-        <button onClick={check} className={btnPrimary}>
+      <div className="flex flex-wrap items-start gap-3">
+        <div className="min-w-64 flex-1">
+          <ReaderCodePicker
+            readers={readers}
+            value={selectedId}
+            onChange={(id) => {
+              setUserId(id);
+              setInfo(null);
+            }}
+            placeholder="Nhập MSSV cần kiểm tra ra trường (VD: 2251220008)…"
+          />
+        </div>
+        <button onClick={check} disabled={!selectedId} className={btnPrimary}>
           Kiểm tra nghĩa vụ
         </button>
       </div>
@@ -650,10 +655,10 @@ const KIND_META = {
 function SpacesTab() {
   const { spaces, readers, actions, run } = useLibrary();
   const now = useNow(1000);
-  const [readerId, setReaderId] = useState(readers[0]?.id || "");
+  const [readerId, setReaderId] = useState("");
   const [newSpace, setNewSpace] = useState({ code: "", name: "", kind: "PC", location: "", capacity: 1 });
 
-  const selectedReader = readers.some((r) => r.id === Number(readerId)) ? Number(readerId) : readers[0]?.id || "";
+  const selectedReader = readers.some((r) => r.id === Number(readerId)) ? Number(readerId) : "";
 
   const add = async (e) => {
     e.preventDefault();
@@ -665,15 +670,16 @@ function SpacesTab() {
   return (
     <div className="space-y-6">
       {readers.length > 0 && (
-        <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-          <span className="text-xs font-bold uppercase tracking-wide text-slate-500">Check-in cho độc giả:</span>
-          <select value={selectedReader} onChange={(e) => setReaderId(e.target.value)} className={`${inputCls} max-w-sm`}>
-            {readers.map((u) => (
-              <option key={u.id} value={u.id}>
-                {u.name} ({u.code})
-              </option>
-            ))}
-          </select>
+        <div className="rounded-2xl border border-red-100 bg-white p-5 shadow-sm">
+          <div className="max-w-xl">
+            <ReaderCodePicker
+              readers={readers}
+              value={selectedReader}
+              onChange={setReaderId}
+              label="Check-in phòng máy / không gian theo Mã số (MSSV / Mã GV)"
+              placeholder="Nhập MSSV / Mã GV để Check-in (VD: 2251220008)…"
+            />
+          </div>
         </div>
       )}
 
