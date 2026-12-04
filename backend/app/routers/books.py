@@ -172,6 +172,7 @@ async def _save_upload(file: UploadFile, dest: Path) -> int:
 @router.post("/ai/analyze")
 async def analyze(
     file: UploadFile = File(...),
+    ocr_text: str = Form(""),
     db: Session = Depends(get_db),
     user: User = Depends(require_roles(*STAFF)),
 ):
@@ -181,14 +182,18 @@ async def analyze(
     cfg = get_settings(db)
     notes: list[str] = []
     text, info = "", {}
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / f"upload{ext}"
-        await _save_upload(file, path)
-        try:
-            text, info = ai_extract.extract_text(path, ext, notes)
-        except Exception as exc:  # noqa: BLE001
-            # Fallback nhập tay khi tệp bị lỗi/khóa mật khẩu (NFR)
-            notes.append(f"Không trích xuất được nội dung tự động ({exc}). Bạn vẫn có thể nhập thông tin thủ công.")
+    if ocr_text and ocr_text.strip():
+        text = ocr_text.strip()
+        notes.append("Đã nhận dạng chữ trên ảnh bằng Tesseract.js OCR (trình duyệt).")
+    else:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / f"upload{ext}"
+            await _save_upload(file, path)
+            try:
+                text, info = ai_extract.extract_text(path, ext, notes)
+            except Exception as exc:  # noqa: BLE001
+                # Fallback nhập tay khi tệp bị lỗi/khóa mật khẩu (NFR)
+                notes.append(f"Không trích xuất được nội dung tự động ({exc}). Bạn vẫn có thể nhập thông tin thủ công.")
     categories = db.scalars(select(Category)).all()
     shelves = db.scalars(select(Shelf)).all()
     result = ai_extract.infer_metadata(text, info, file.filename or "", categories, shelves, cfg["confidenceThreshold"])

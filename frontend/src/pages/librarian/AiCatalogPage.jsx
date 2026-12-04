@@ -20,10 +20,32 @@ export default function AiCatalogPage() {
   const [ai, setAi] = useState(null);
   const [form, setForm] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [statusMsg, setStatusMsg] = useState("");
   const inputRef = useRef(null);
 
-  const isImage = file?.type.startsWith("image/");
+  const isImage = !!file?.type?.startsWith("image/");
   const isDocument = !!file && !isImage;
+
+  const startManual = () => {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setFile(null);
+    setPreviewUrl(null);
+    setAi(null);
+    setForm({
+      title: "",
+      author: "",
+      year: "",
+      summary: "",
+      categoryId: categories[0]?.id || "",
+      shelfId: shelves[0]?.id || "",
+      hasPhysical: true,
+      barcode: "",
+      copies: 1,
+      price: "",
+      access: "internal",
+    });
+    setStage("review");
+  };
 
   const start = async (f) => {
     if (!f) return;
@@ -31,9 +53,10 @@ export default function AiCatalogPage() {
     const url = URL.createObjectURL(f);
     setFile(f);
     setPreviewUrl(url);
+    setStatusMsg("Đang gửi tệp tới AI Pipeline...");
     setStage("processing");
 
-    const res = await run(actions.analyze(f));
+    let res = await run(actions.analyze(f));
     if (!res.ok) {
       URL.revokeObjectURL(url);
       setPreviewUrl(null);
@@ -41,6 +64,32 @@ export default function AiCatalogPage() {
       setStage("idle");
       return;
     }
+
+    // Nếu là ảnh bìa và máy chủ đám mây chưa cài Tesseract binary → chạy Tesseract.js OCR ngay trên trình duyệt
+    if (f.type.startsWith("image/") && (!res.data.textLength || res.data.textLength === 0)) {
+      try {
+        setStatusMsg("Đang nhận dạng chữ Tiếng Việt + Tiếng Anh trên ảnh bìa bằng Tesseract.js OCR...");
+        const { createWorker } = await import("tesseract.js");
+        const worker = await createWorker("vie+eng", 1, {
+          logger: (m) => {
+            if (m.status === "recognizing text") {
+              setStatusMsg(`Đang đọc chữ trên ảnh bìa (${Math.round((m.progress || 0) * 100)}%)...`);
+            }
+          },
+        });
+        const { data: ocr } = await worker.recognize(f);
+        await worker.terminate();
+        const extracted = (ocr?.text || "").trim();
+        if (extracted) {
+          setStatusMsg("Đang trích xuất Nhan đề, Tác giả & phân loại chuyên ngành...");
+          const res2 = await run(actions.analyze(f, extracted));
+          if (res2.ok) res = res2;
+        }
+      } catch {
+        /* giữ nguyên kết quả fallback nhập tay */
+      }
+    }
+
     const d = res.data;
     setAi(d);
     const firstShelf = d.shelfId || shelves.find((s) => s.categoryId === d.categoryId)?.id || shelves[0]?.id || "";
@@ -127,30 +176,37 @@ export default function AiCatalogPage() {
       <PageHeader title="Biên mục AI" subtitle="Tải PDF, Word (.docx) hoặc ảnh bìa/mục lục — hệ thống tự trích xuất metadata để đối chiếu và xuất bản." />
 
       {stage === "idle" && (
-        <div
-          onDragOver={(e) => {
-            e.preventDefault();
-            setDrag(true);
-          }}
-          onDragLeave={() => setDrag(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setDrag(false);
-            start(e.dataTransfer.files?.[0]);
-          }}
-          onClick={() => inputRef.current?.click()}
-          className={`flex cursor-pointer flex-col items-center justify-center rounded-3xl border-2 border-dashed px-6 py-24 text-center transition ${drag ? "border-blue-500 bg-blue-50" : "border-slate-300 bg-white hover:border-blue-400 hover:bg-blue-50/40"}`}
-        >
-          <input ref={inputRef} type="file" hidden accept=".pdf,.doc,.docx,image/*" onChange={(e) => start(e.target.files?.[0])} />
-          <span className="mb-4 rounded-2xl bg-blue-50 p-4 text-blue-700">
-            <FileUp size={36} />
-          </span>
-          <p className="text-lg font-bold text-slate-900">Kéo thả tệp vào đây hoặc bấm để chọn</p>
-          <p className="mt-1 text-sm text-slate-500">Hỗ trợ PDF, Word (.docx) và ảnh bìa/mục lục (JPG, PNG)</p>
-          <div className="mt-6 flex flex-wrap justify-center gap-2 text-xs text-slate-500">
-            <span className="rounded-full bg-slate-100 px-3 py-1">PyMuPDF / Tesseract OCR</span>
-            <span className="rounded-full bg-slate-100 px-3 py-1">Trích xuất Metadata</span>
-            <span className="rounded-full bg-slate-100 px-3 py-1">Phân loại chuyên ngành</span>
+        <div className="space-y-4">
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDrag(true);
+            }}
+            onDragLeave={() => setDrag(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDrag(false);
+              start(e.dataTransfer.files?.[0]);
+            }}
+            onClick={() => inputRef.current?.click()}
+            className={`flex cursor-pointer flex-col items-center justify-center rounded-3xl border-2 border-dashed px-6 py-20 text-center transition ${drag ? "border-blue-500 bg-blue-50" : "border-slate-300 bg-white hover:border-blue-400 hover:bg-blue-50/40"}`}
+          >
+            <input ref={inputRef} type="file" hidden accept=".pdf,.doc,.docx,image/*" onChange={(e) => start(e.target.files?.[0])} />
+            <span className="mb-4 rounded-2xl bg-blue-50 p-4 text-blue-700">
+              <FileUp size={36} />
+            </span>
+            <p className="text-lg font-bold text-slate-900">Kéo thả tệp vào đây hoặc bấm để chọn</p>
+            <p className="mt-1 text-sm text-slate-500">Hỗ trợ PDF, Word (.docx) và ảnh bìa/mục lục (JPG, PNG — tự động OCR Tiếng Việt)</p>
+            <div className="mt-6 flex flex-wrap justify-center gap-2 text-xs text-slate-500">
+              <span className="rounded-full bg-slate-100 px-3 py-1">PyMuPDF / Tesseract.js OCR</span>
+              <span className="rounded-full bg-slate-100 px-3 py-1">Trích xuất Metadata</span>
+              <span className="rounded-full bg-slate-100 px-3 py-1">Phân loại chuyên ngành</span>
+            </div>
+          </div>
+          <div className="flex justify-center">
+            <button type="button" onClick={startManual} className={btnSecondary}>
+              Hoặc nhập thủ công sách giấy truyền thống (không cần tệp / ảnh bìa)
+            </button>
           </div>
         </div>
       )}
@@ -161,7 +217,7 @@ export default function AiCatalogPage() {
             <LoaderCircle className="animate-spin text-blue-700" />
             <div>
               <p className="font-bold text-slate-900">AI Pipeline đang phân tích tệp</p>
-              <p className="text-xs text-slate-500">{file?.name}</p>
+              <p className="text-xs text-slate-500">{statusMsg || file?.name}</p>
             </div>
           </div>
           <ol className="space-y-3">
@@ -182,10 +238,17 @@ export default function AiCatalogPage() {
           <div className="space-y-4">
             <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
               <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-3 text-sm font-bold text-slate-800">
-                {isImage ? <ImageIcon size={16} /> : <FileText size={16} />} Tệp gốc: <span className="font-medium text-slate-500">{file.name}</span>
+                {isImage ? <ImageIcon size={16} /> : <FileText size={16} />} {file ? "Tệp gốc:" : "Chế độ:"}{" "}
+                <span className="font-medium text-slate-500">{file ? file.name : "Biên mục thủ công sách giấy (không có tệp đính kèm)"}</span>
               </div>
               <div className="flex min-h-96 items-center justify-center bg-slate-100">
-                {isImage ? (
+                {!file ? (
+                  <div className="max-w-sm p-8 text-center text-sm text-slate-500">
+                    <FileText size={44} className="mx-auto mb-3 text-slate-400" />
+                    <p className="font-semibold text-slate-700">Nhập sách giấy truyền thống</p>
+                    <p className="mt-1 text-xs">Điền thông tin sách, chọn vị trí kệ và nhập Mã cá biệt (Barcode) ở cột bên phải để xuất bản lên kho.</p>
+                  </div>
+                ) : isImage ? (
                   <img src={previewUrl} alt="Ảnh bìa" className="max-h-[28rem] object-contain" />
                 ) : file.type === "application/pdf" ? (
                   <iframe title="PDF gốc" src={previewUrl} className="h-[28rem] w-full" />

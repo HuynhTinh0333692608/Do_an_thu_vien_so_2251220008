@@ -183,9 +183,10 @@ export default function LibraryProvider({ children }) {
           }
           return r;
         }, false),
-      analyze: (file) => {
+      analyze: (file, ocrText = "") => {
         const form = new FormData();
         form.append("file", file);
+        if (ocrText) form.append("ocr_text", ocrText);
         return call(() => api.upload("/ai/analyze", form), false);
       },
       publishBook: (form) => call(() => api.upload("/books", form)),
