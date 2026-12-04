@@ -41,14 +41,23 @@ class BookRequestIn(BaseModel):
     author: str = Field(default="", max_length=200)
     year: int | None = None
     reason: str = Field(default="", max_length=500)
+    quantity: int = Field(default=1, ge=1, le=500)
+    unitPrice: int = Field(default=0, ge=0)
 
 
 class BookRequestReview(BaseModel):
     status: Literal["PENDING", "APPROVED", "ORDERED", "RECEIVED", "REJECTED"]
     staffNote: str = Field(default="", max_length=300)
+    quantity: int | None = Field(default=None, ge=1, le=500)
+    unitPrice: int | None = Field(default=None, ge=0)
+    categoryId: int | None = None
+    shelfId: int | None = None
+    barcodePrefix: str = Field(default="", max_length=40)
 
 
 def _req_out(r: BookRequest) -> dict:
+    qty = max(1, int(r.quantity or 1))
+    price = max(0, int(r.unit_price or 0))
     return {
         "id": r.id,
         "userId": r.user_id,
@@ -59,6 +68,11 @@ def _req_out(r: BookRequest) -> dict:
         "author": r.author,
         "year": r.publish_year,
         "reason": r.reason,
+        "quantity": qty,
+        "unitPrice": price,
+        "totalCost": qty * price,
+        "createdBookId": r.created_book_id,
+        "createdBookCode": f"TV-{r.created_book_id:04d}" if r.created_book_id else None,
         "status": r.status,
         "staffNote": r.staff_note,
         "createdAt": ms(r.created_at),
@@ -83,6 +97,8 @@ def create_request(data: BookRequestIn, db: Session = Depends(get_db), user: Use
         author=data.author.strip(),
         publish_year=data.year,
         reason=data.reason.strip(),
+        quantity=data.quantity,
+        unit_price=data.unitPrice,
         status="PENDING",
     )
     db.add(req)
@@ -100,19 +116,69 @@ def review_request(
     req = db.get(BookRequest, req_id)
     if not req:
         raise HTTPException(404, "Không tìm thấy đề xuất.")
+    if data.quantity is not None:
+        req.quantity = data.quantity
+    if data.unitPrice is not None:
+        req.unit_price = data.unitPrice
     req.status = data.status
     req.staff_note = data.staffNote.strip()
     label = REQ_STATUS_LABEL[data.status]
+
+    created_msg = ""
+    # Khi xác nhận ĐÃ NHẬP KHO (RECEIVED) → Tự động tạo đầu sách & bản sao trong kho sách giấy!
+    if data.status == "RECEIVED" and not req.created_book_id:
+        shelf_id = data.shelfId
+        cat_id = data.categoryId
+        if not shelf_id:
+            first_shelf = db.scalar(select(Shelf).order_by(Shelf.id).limit(1))
+            shelf_id = first_shelf.id if first_shelf else None
+        if not cat_id and shelf_id:
+            sh = db.get(Shelf, shelf_id)
+            if sh and sh.category_id:
+                cat_id = sh.category_id
+        book = Book(
+            title=req.title,
+            author=req.author or "",
+            publish_year=req.publish_year,
+            summary=req.reason or f"Sách bổ sung từ phiếu đề xuất DX-{req.id}.",
+            category_id=cat_id,
+            shelf_id=shelf_id,
+            price=max(0, int(req.unit_price or 0)),
+            access_level=None,
+            is_visible=True,
+        )
+        db.add(book)
+        db.flush()
+        prefix = (data.barcodePrefix or f"DX{req.id}").strip().upper()
+        qty = max(1, int(req.quantity or 1))
+        existing_barcodes = {c.upper() for c in db.scalars(select(BookCopy.barcode)).all()}
+        created_codes = []
+        seq = 1
+        while len(created_codes) < qty:
+            code = f"{prefix}-{seq:02d}" if qty > 1 or seq > 1 else prefix
+            seq += 1
+            if code.upper() in existing_barcodes:
+                continue
+            existing_barcodes.add(code.upper())
+            db.add(BookCopy(book_id=book.id, barcode=code, status="AVAILABLE"))
+            created_codes.append(code)
+        req.created_book_id = book.id
+        created_msg = f" Đã tự động nhập kho thành đầu sách TV-{book.id:04d} ({qty} bản: {', '.join(created_codes[:5])}{'…' if len(created_codes) > 5 else ''})."
+
     push_notification(
         db,
         req.user_id,
         title=f"Cập nhật đề xuất sách: {label}",
-        message=f'Đề xuất "{req.title}" đã chuyển sang trạng thái "{label}".' + (f" Ghi chú: {req.staff_note}" if req.staff_note else ""),
-        kind="info",
+        message=(
+            f'Đề xuất "{req.title}" đã chuyển sang trạng thái "{label}".'
+            + (f" Sách đã có trên kệ (Mã TV-{req.created_book_id:04d}), bạn có thể tra cứu và đặt mượn ngay!" if created_msg else "")
+            + (f" Ghi chú: {req.staff_note}" if req.staff_note else "")
+        ),
+        kind="success" if data.status == "RECEIVED" else "info",
     )
-    write_log(db, staff, "REVIEW_BOOK_REQUEST", f"DX-{req.id}", f'{label} "{req.title}"')
+    write_log(db, staff, "REVIEW_BOOK_REQUEST", f"DX-{req.id}", f'{label} "{req.title}" (SL: {req.quantity}, Đơn giá: {req.unit_price}đ)')
     db.commit()
-    return {"message": f'Đã cập nhật đề xuất sang "{label}".'}
+    return {"message": f'Đã cập nhật đề xuất sang "{label}".{created_msg}', "createdBookId": req.created_book_id}
 
 
 # ================================================================ 2. KIỂM KÊ & THANH LỌC KHO

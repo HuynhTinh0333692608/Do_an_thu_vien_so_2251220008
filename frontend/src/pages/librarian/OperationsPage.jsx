@@ -6,7 +6,7 @@ import BarcodeScannerModal from "../../components/BarcodeScannerModal";
 import ReaderCodePicker from "../../components/ReaderCodePicker";
 import { EmptyState, PageHeader, Pill, Tabs } from "../../components/ui";
 import { useLibrary } from "../../context/libraryContext";
-import { formatCountdown, formatDateTime, useNow } from "../../utils/helpers";
+import { formatCountdown, formatDateTime, formatVND, useNow } from "../../utils/helpers";
 import { btnPrimary, btnSecondary, COPY_STATUS_STYLE, inputCls, labelCls, TYPE_LABEL } from "../../utils/styles";
 
 const REQ_META = {
@@ -82,12 +82,23 @@ function exportExcel(filename, sheetTitle, headers, rows) {
 }
 
 function RequestsTab() {
-  const { bookRequests, books, actions, run } = useLibrary();
+  const { bookRequests, books, categories, shelves, actions, run } = useLibrary();
   const [notes, setNotes] = useState({});
+  const [edits, setEdits] = useState({}); // { [id]: { quantity, unitPrice, categoryId, shelfId, barcodePrefix } }
+  const [stockingId, setStockingId] = useState(null);
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [q, setQ] = useState("");
   const [showNew, setShowNew] = useState(false);
-  const [newReq, setNewReq] = useState({ title: "", author: "", year: "", reason: "" });
+  const [newReq, setNewReq] = useState({ title: "", author: "", year: "", quantity: 3, unitPrice: 120000, reason: "" });
+
+  const getEdit = (r) => ({
+    quantity: edits[r.id]?.quantity ?? r.quantity ?? 1,
+    unitPrice: edits[r.id]?.unitPrice ?? r.unitPrice ?? 0,
+    categoryId: edits[r.id]?.categoryId ?? categories[0]?.id ?? "",
+    shelfId: edits[r.id]?.shelfId ?? shelves[0]?.id ?? "",
+    barcodePrefix: edits[r.id]?.barcodePrefix ?? `DX${r.id}`,
+  });
+  const setEdit = (id, patch) => setEdits((p) => ({ ...p, [id]: { ...(p[id] || {}), ...patch } }));
 
   const filtered = bookRequests.filter((r) => {
     if (statusFilter !== "ALL" && r.status !== statusFilter) return false;
@@ -103,32 +114,42 @@ function RequestsTab() {
         title: newReq.title.trim(),
         author: newReq.author.trim(),
         year: newReq.year ? Number(newReq.year) : null,
+        quantity: Math.max(1, Number(newReq.quantity) || 1),
+        unitPrice: Math.max(0, Number(newReq.unitPrice) || 0),
         reason: newReq.reason.trim() || "Đề xuất bổ sung bởi Thủ thư",
       }),
     );
     if (res.ok) {
-      setNewReq({ title: "", author: "", year: "", reason: "" });
+      setNewReq({ title: "", author: "", year: "", quantity: 3, unitPrice: 120000, reason: "" });
       setShowNew(false);
     }
   };
 
   const exportPurchaseList = () => {
     const list = filtered.length ? filtered : bookRequests;
+    const totalQty = list.reduce((s, r) => s + (r.quantity || 1), 0);
+    const totalMoney = list.reduce((s, r) => s + (r.quantity || 1) * (r.unitPrice || 0), 0);
     exportExcel(
       "danh-sach-de-xuat-mua-sach.xls",
       "DANH SÁCH ĐỀ XUẤT BỔ SUNG / DUYỆT MUA SÁCH THƯ VIỆN",
-      ["Mã", "Nhan đề", "Tác giả", "Năm XB", "Người đề xuất", "Mã số", "Trạng thái", "Lý do", "Ghi chú Thủ thư"],
-      list.map((r) => [
-        `DX-${r.id}`,
-        r.title,
-        r.author || "",
-        r.year || "",
-        r.userName,
-        r.userCode,
-        REQ_META[r.status]?.label || r.status,
-        r.reason || "",
-        r.staffNote || "",
-      ]),
+      ["Mã", "Nhan đề", "Tác giả", "Năm XB", "Số lượng", "Đơn giá (đ)", "Thành tiền (đ)", "Người đề xuất", "Mã số", "Trạng thái", "Mã sách kho", "Ghi chú Thủ thư"],
+      [
+        ...list.map((r) => [
+          `DX-${r.id}`,
+          r.title,
+          r.author || "",
+          r.year || "",
+          r.quantity || 1,
+          (r.unitPrice || 0).toLocaleString("vi-VN"),
+          ((r.quantity || 1) * (r.unitPrice || 0)).toLocaleString("vi-VN"),
+          r.userName,
+          r.userCode,
+          REQ_META[r.status]?.label || r.status,
+          r.createdBookCode || "Chưa nhập kho",
+          r.staffNote || "",
+        ]),
+        ["TỔNG", `${list.length} đầu sách`, "", "", totalQty, "", totalMoney.toLocaleString("vi-VN"), "", "", "", "", ""],
+      ],
     );
   };
 
@@ -137,6 +158,8 @@ function RequestsTab() {
     if (t.length < 4) return null;
     return books.find((b) => b.title.toLowerCase().includes(t) || t.includes(b.title.toLowerCase()));
   };
+
+  const totalBudget = filtered.reduce((s, r) => s + (r.quantity || 1) * (r.unitPrice || 0), 0);
 
   return (
     <div className="space-y-5">
@@ -164,13 +187,16 @@ function RequestsTab() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded-xl bg-red-50 px-3 py-1.5 text-xs font-extrabold text-red-800">
+            Tổng kinh phí: {formatVND(totalBudget)}
+          </span>
           <div className="relative">
             <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder="Tìm tên sách, người đề xuất…"
-              className={`${inputCls} !w-56 !py-1.5 !pl-8 !text-xs`}
+              className={`${inputCls} !w-52 !py-1.5 !pl-8 !text-xs`}
             />
           </div>
           <button type="button" onClick={() => setShowNew((v) => !v)} className={`${btnPrimary} !py-1.5 !text-xs`}>
@@ -212,10 +238,27 @@ function RequestsTab() {
             className={inputCls}
           />
           <input
+            type="number"
+            min={1}
+            value={newReq.quantity}
+            onChange={(e) => setNewReq({ ...newReq, quantity: e.target.value })}
+            placeholder="Số lượng"
+            className={inputCls}
+          />
+          <input
+            type="number"
+            min={0}
+            step={1000}
+            value={newReq.unitPrice}
+            onChange={(e) => setNewReq({ ...newReq, unitPrice: e.target.value })}
+            placeholder="Đơn giá (đ)"
+            className={inputCls}
+          />
+          <input
             value={newReq.reason}
             onChange={(e) => setNewReq({ ...newReq, reason: e.target.value })}
             placeholder="Lý do / Môn học sử dụng"
-            className={inputCls}
+            className={`${inputCls} sm:col-span-5`}
           />
           <button type="submit" className={btnPrimary}>
             Lưu đề xuất
@@ -233,9 +276,13 @@ function RequestsTab() {
         <div className="space-y-4">
           {filtered.map((r) => {
             const m = REQ_META[r.status] || REQ_META.PENDING;
-            const dup = findDuplicate(r.title);
+            const dup = !r.createdBookId ? findDuplicate(r.title) : null;
             const curNote = notes[r.id] ?? r.staffNote ?? "";
+            const ed = getEdit(r);
+            const estTotal = (Number(ed.quantity) || 1) * (Number(ed.unitPrice) || 0);
             const stepIdx = STEP_ORDER.indexOf(r.status);
+            const isStocking = stockingId === r.id;
+
             return (
               <div key={r.id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-red-200">
                 <div className="flex flex-wrap items-start justify-between gap-4">
@@ -244,9 +291,16 @@ function RequestsTab() {
                       <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-xs font-bold text-slate-600">DX-{r.id}</span>
                       <p className="text-base font-extrabold text-slate-900">{r.title}</p>
                       <Pill className={m.cls}>{m.label}</Pill>
+                      {r.createdBookCode && (
+                        <Pill className="bg-emerald-50 text-emerald-700 ring-emerald-200">Đã lên kho: {r.createdBookCode}</Pill>
+                      )}
                     </div>
                     <p className="mt-1 text-xs text-slate-500">
                       {[r.author, r.year].filter(Boolean).join(" · ") || "Chưa rõ tác giả"} — Đề xuất bởi <b>{r.userName}</b> ({TYPE_LABEL[r.userType]} · {r.userCode}) · {formatDateTime(r.createdAt)}
+                    </p>
+                    <p className="mt-1.5 text-xs font-semibold text-slate-700">
+                      Số lượng duyệt mua: <b className="text-red-700">{ed.quantity} cuốn</b> · Đơn giá: <b className="text-red-700">{formatVND(ed.unitPrice)}</b> · Thành tiền:{" "}
+                      <b className="text-emerald-700">{formatVND(estTotal)}</b>
                     </p>
                     {r.reason && <p className="mt-2 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-700"><b>Lý do:</b> {r.reason}</p>}
                     {dup && (
@@ -273,25 +327,66 @@ function RequestsTab() {
                     )}
                   </div>
 
-                  {/* Khu vực phản hồi & nút chuyển trạng thái 1 chạm */}
-                  <div className="flex w-full flex-col gap-2 lg:w-80">
+                  {/* Khu vực nhập Số lượng, Đơn giá, Ghi chú & nút chuyển trạng thái */}
+                  <div className="flex w-full flex-col gap-2 lg:w-96">
+                    {r.status !== "RECEIVED" && r.status !== "REJECTED" && (
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="mb-0.5 block text-[10px] font-bold uppercase text-slate-500">Số lượng mua</label>
+                          <input
+                            type="number"
+                            min={1}
+                            value={ed.quantity}
+                            onChange={(e) => setEdit(r.id, { quantity: Math.max(1, Number(e.target.value) || 1) })}
+                            className={`${inputCls} !py-1.5 !text-xs font-bold`}
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-0.5 block text-[10px] font-bold uppercase text-slate-500">Đơn giá (VNĐ/cuốn)</label>
+                          <input
+                            type="number"
+                            min={0}
+                            step={1000}
+                            value={ed.unitPrice}
+                            onChange={(e) => setEdit(r.id, { unitPrice: Math.max(0, Number(e.target.value) || 0) })}
+                            className={`${inputCls} !py-1.5 !text-xs font-bold`}
+                          />
+                        </div>
+                      </div>
+                    )}
                     <input
                       value={curNote}
                       onChange={(e) => setNotes((n) => ({ ...n, [r.id]: e.target.value }))}
                       placeholder="Ghi chú gửi tới độc giả (VD: Đã duyệt đợt Q2)…"
-                      className={`${inputCls} !py-2 !text-xs`}
+                      className={`${inputCls} !py-1.5 !text-xs`}
                     />
                     <div className="flex flex-wrap gap-2">
                       {r.status === "PENDING" && (
                         <>
                           <button
-                            onClick={() => run(actions.reviewBookRequest(r.id, "APPROVED", curNote || "Thư viện đã duyệt đề xuất mua sách này."))}
+                            onClick={() =>
+                              run(
+                                actions.reviewBookRequest(r.id, {
+                                  status: "APPROVED",
+                                  staffNote: curNote || `Đã duyệt mua ${ed.quantity} cuốn.`,
+                                  quantity: Number(ed.quantity) || 1,
+                                  unitPrice: Number(ed.unitPrice) || 0,
+                                }),
+                              )
+                            }
                             className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white transition hover:bg-emerald-700"
                           >
                             <CheckCircle2 size={14} /> Duyệt mua
                           </button>
                           <button
-                            onClick={() => run(actions.reviewBookRequest(r.id, "REJECTED", curNote || "Chưa phù hợp danh mục bổ sung kỳ này."))}
+                            onClick={() =>
+                              run(
+                                actions.reviewBookRequest(r.id, {
+                                  status: "REJECTED",
+                                  staffNote: curNote || "Chưa phù hợp danh mục bổ sung kỳ này.",
+                                }),
+                              )
+                            }
                             className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 transition hover:bg-rose-100"
                           >
                             <XCircle size={14} /> Từ chối
@@ -300,28 +395,39 @@ function RequestsTab() {
                       )}
                       {r.status === "APPROVED" && (
                         <button
-                          onClick={() => run(actions.reviewBookRequest(r.id, "ORDERED", curNote || "Đã gửi đơn đặt hàng nhà xuất bản."))}
+                          onClick={() =>
+                            run(
+                              actions.reviewBookRequest(r.id, {
+                                status: "ORDERED",
+                                staffNote: curNote || `Đã đặt mua ${ed.quantity} cuốn (${formatVND(estTotal)}).`,
+                                quantity: Number(ed.quantity) || 1,
+                                unitPrice: Number(ed.unitPrice) || 0,
+                              }),
+                            )
+                          }
                           className={`${btnPrimary} w-full !py-2 !text-xs`}
                         >
                           <ShoppingCart size={14} /> Đánh dấu Đã đặt hàng
                         </button>
                       )}
-                      {r.status === "ORDERED" && (
+                      {r.status === "ORDERED" && !isStocking && (
                         <button
-                          onClick={() => run(actions.reviewBookRequest(r.id, "RECEIVED", curNote || "Sách đã về kho và đang biên mục lên kệ."))}
+                          onClick={() => setStockingId(r.id)}
                           className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white transition hover:bg-emerald-700"
                         >
-                          <PackageCheck size={14} /> Xác nhận Đã nhập kho
+                          <PackageCheck size={14} /> Nhập kho & Lên kệ ngay ({ed.quantity} bản)
                         </button>
                       )}
                       {r.status === "RECEIVED" && (
-                        <p className="w-full rounded-xl bg-emerald-50 px-3 py-2 text-center text-xs font-semibold text-emerald-700">
-                          ✓ Đã nhập kho — Vào “Biên mục AI” để đưa lên kệ
-                        </p>
+                        <div className="w-full rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-center text-xs font-semibold text-emerald-800">
+                          {r.createdBookCode
+                            ? `✓ Đã tự động nhập vào Kho Sách giấy (${r.createdBookCode}) — xem tại mục “Quản lý sách”`
+                            : "✓ Đã nhập kho (phiếu cũ — có thể bấm Nhập lại vào kho nếu chưa tạo sách)"}
+                        </div>
                       )}
                       {r.status === "REJECTED" && (
                         <button
-                          onClick={() => run(actions.reviewBookRequest(r.id, "PENDING", curNote))}
+                          onClick={() => run(actions.reviewBookRequest(r.id, { status: "PENDING", staffNote: curNote }))}
                           className={`${btnSecondary} w-full !py-1.5 !text-xs`}
                         >
                           Mở lại xét duyệt
@@ -330,6 +436,78 @@ function RequestsTab() {
                     </div>
                   </div>
                 </div>
+
+                {/* Khung chọn Chuyên ngành, Kệ & Tiền tố Mã cá biệt để tự động tạo sách vào kho */}
+                {isStocking && (
+                  <div className="mt-4 grid gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4 sm:grid-cols-4">
+                    <p className="col-span-full text-xs font-extrabold text-emerald-900">
+                      Xác nhận nhập kho tự động: tạo đầu sách mới + sinh sẵn {ed.quantity} bản sao (AVAILABLE) trong “Quản lý sách → Sách giấy”
+                    </p>
+                    <div>
+                      <label className="mb-1 block text-[10px] font-bold uppercase text-slate-600">Chuyên ngành</label>
+                      <select
+                        value={ed.categoryId}
+                        onChange={(e) => setEdit(r.id, { categoryId: Number(e.target.value) })}
+                        className={`${inputCls} !py-1.5 !text-xs`}
+                      >
+                        {categories.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[10px] font-bold uppercase text-slate-600">Xếp vào kệ</label>
+                      <select
+                        value={ed.shelfId}
+                        onChange={(e) => setEdit(r.id, { shelfId: Number(e.target.value) })}
+                        className={`${inputCls} !py-1.5 !text-xs`}
+                      >
+                        {shelves.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            Tầng {s.floor}
+                            {s.aisle ? ` - Dãy ${s.aisle}` : ""} - Kệ {s.code}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[10px] font-bold uppercase text-slate-600">Tiền tố Mã cá biệt</label>
+                      <input
+                        value={ed.barcodePrefix}
+                        onChange={(e) => setEdit(r.id, { barcodePrefix: e.target.value })}
+                        placeholder={`DX${r.id}`}
+                        className={`${inputCls} !py-1.5 !text-xs font-mono`}
+                      />
+                    </div>
+                    <div className="flex items-end gap-2">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const res = await run(
+                            actions.reviewBookRequest(r.id, {
+                              status: "RECEIVED",
+                              staffNote: curNote || `Đã nhập kho ${ed.quantity} cuốn.`,
+                              quantity: Number(ed.quantity) || 1,
+                              unitPrice: Number(ed.unitPrice) || 0,
+                              categoryId: ed.categoryId ? Number(ed.categoryId) : null,
+                              shelfId: ed.shelfId ? Number(ed.shelfId) : null,
+                              barcodePrefix: ed.barcodePrefix || `DX${r.id}`,
+                            }),
+                          );
+                          if (res.ok) setStockingId(null);
+                        }}
+                        className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700"
+                      >
+                        <PackageCheck size={14} /> Xác nhận nhập kho
+                      </button>
+                      <button type="button" onClick={() => setStockingId(null)} className={`${btnSecondary} !py-1.5 !text-xs`}>
+                        Hủy
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             );
           })}

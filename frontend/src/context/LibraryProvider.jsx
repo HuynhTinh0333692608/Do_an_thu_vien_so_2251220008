@@ -256,7 +256,8 @@ export default function LibraryProvider({ children }) {
       updateConfig: (cfg) => call(async () => ({ ...(await api.put("/admin/settings", cfg)), message: "Đã lưu cấu hình hệ thống." }), "meta"),
       runScheduler: () => call(() => api.post("/admin/scheduler/run"), "all"),
       createBookRequest: (payload) => call(() => api.post("/operations/requests", payload), "requests"),
-      reviewBookRequest: (id, status, staffNote) => call(() => api.put(`/operations/requests/${id}`, { status, staffNote }), "requests"),
+      reviewBookRequest: (id, payload) =>
+        call(() => api.put(`/operations/requests/${id}`, payload), payload?.status === "RECEIVED" ? "all" : "requests"),
       runAudit: (payload) => call(() => api.post("/operations/inventory/audit", payload), "audits"),
       checkClearance: (userId) => call(() => api.get(`/operations/clearance/${userId}`), false),
       createSpace: (payload) => call(() => api.post("/operations/spaces", payload), "spaces"),
