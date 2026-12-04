@@ -280,7 +280,7 @@ function UsersSection() {
   const list = users.filter((u) => {
     if (roleFilter !== "all" && u.role !== roleFilter) return false;
     if (statusFilter !== "all" && u.status !== statusFilter) return false;
-    return `${u.name} ${u.email} ${u.code}`.toLowerCase().includes(q.toLowerCase());
+    return `${u.name} ${u.email} ${u.code} ${u.className || ""} ${u.subject || ""}`.toLowerCase().includes(q.toLowerCase());
   });
 
   return (
@@ -325,7 +325,10 @@ function UsersSection() {
                 <td className="px-4 py-3">
                   <p className="font-semibold text-slate-900">{u.name}</p>
                   <p className="text-xs text-slate-500">
-                    {u.email} · {TYPE_LABEL[u.type]}
+                    {TYPE_LABEL[u.type]}
+                    {u.className ? ` · Lớp ${u.className}` : ""}
+                    {u.subject ? ` · Môn: ${u.subject}` : ""}
+                    {!u.className && !u.subject ? ` · ${u.email}` : ""}
                   </p>
                 </td>
                 <td className="px-4 py-3 font-mono text-xs">{u.code}</td>

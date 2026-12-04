@@ -51,7 +51,9 @@ export default function ProfileModal({ onClose, notify }) {
           <div className="flex flex-wrap items-center gap-2 text-sm text-slate-600">
             <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset ${ROLE_STYLE[user.role]}`}>{ROLE_LABEL[user.role]}</span>
             <span>
-              {TYPE_LABEL[user.type]} · {user.code} · {user.email}
+              {TYPE_LABEL[user.type]} · {user.code}
+              {user.className ? ` · Lớp ${user.className}` : ""}
+              {user.subject ? ` · Môn: ${user.subject}` : ""}
             </span>
           </div>
           <div>

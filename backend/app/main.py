@@ -12,6 +12,7 @@ from .database import Base, SessionLocal, engine, ensure_database
 from .routers import admin, auth, books, circulation, digital, extras, operations
 from .security import hash_password
 from .services import scheduler
+from .services.seed_users import seed_campus_users
 from .services.settings_service import DEFAULTS
 
 logging.basicConfig(level=logging.INFO)
@@ -33,6 +34,9 @@ DEFAULT_SPACES = [
 _MIGRATIONS = [
     ("users", "locked_until", "DATETIME NULL"),
     ("users", "lock_reason", "VARCHAR(255) NULL"),
+    ("users", "class_name", "VARCHAR(50) NOT NULL DEFAULT ''"),
+    ("users", "subject", "VARCHAR(120) NOT NULL DEFAULT ''"),
+    ("users", "must_change_password", "BOOLEAN NOT NULL DEFAULT 0"),
     ("categories", "parent_id", "INT NULL"),
     ("shelves", "aisle", "VARCHAR(30) NOT NULL DEFAULT ''"),
     ("books", "is_visible", "BOOLEAN NOT NULL DEFAULT 1"),
@@ -85,6 +89,10 @@ def init_database() -> None:
             )
             log.warning("Đã tạo tài khoản Admin đầu tiên: %s – hãy đổi mật khẩu sau khi đăng nhập!", config.ADMIN_EMAIL)
         db.commit()
+        if not config.DATABASE_URL_OVERRIDE:
+            created = seed_campus_users(db)
+            if any(created.values()):
+                log.info("Đã khởi tạo tài khoản nội bộ: %s", created)
 
 
 @asynccontextmanager

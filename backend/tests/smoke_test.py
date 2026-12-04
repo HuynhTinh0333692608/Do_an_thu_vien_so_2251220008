@@ -51,14 +51,30 @@ with TestClient(app) as c:
     h = lambda t: {"Authorization": f"Bearer {t}"}  # noqa: E731
     check(c.get("/api/health").json()["status"] == "ok", "health")
 
-    # --- Đăng ký / đăng nhập ---
-    r = c.post("/api/auth/register", json={"name": "Sinh Vien A", "email": "a@x.vn", "code": "sv001", "userType": "student", "password": "123456"})
-    check(r.status_code == 201 and r.json()["user"]["role"] == "reader", "register student")
-    tok_a = r.json()["accessToken"]
-    r = c.post("/api/auth/register", json={"name": "Giang Vien B", "email": "b@x.vn", "code": "gv001", "userType": "lecturer", "password": "123456"})
-    check(r.status_code == 201, "register lecturer")
-    tok_b = r.json()["accessToken"]
-    tok_admin = c.post("/api/auth/login", json={"identifier": "admin@thuvien.local", "password": "Admin@123"}).json()["accessToken"]
+    # --- Chặn tự đăng ký & đăng nhập bằng Mã số (đổi mật khẩu lần đầu) ---
+    r_reg = c.post("/api/auth/register", json={"name": "Test", "email": "t@x.vn", "code": "X1", "userType": "student", "password": "123456"})
+    check(r_reg.status_code == 403, "public register disabled")
+    tok_admin = c.post("/api/auth/login", json={"identifier": "ADMIN", "password": "Admin@123"}).json()["accessToken"]
+    r_sv = c.post(
+        "/api/admin/users",
+        headers=h(tok_admin),
+        json={"name": "Sinh Vien A", "code": "2251220001", "role": "reader", "type": "student", "className": "22CT1", "mustChangePassword": True, "password": "dau@123"},
+    )
+    check(r_sv.status_code == 201 and r_sv.json()["className"] == "22CT1", "create student 2251220001")
+    r_gv = c.post(
+        "/api/admin/users",
+        headers=h(tok_admin),
+        json={"name": "Giang Vien B", "code": "GV001", "role": "reader", "type": "lecturer", "subject": "Trí tuệ nhân tạo", "mustChangePassword": True, "password": "GV@123"},
+    )
+    check(r_gv.status_code == 201 and r_gv.json()["subject"] == "Trí tuệ nhân tạo", "create lecturer GV001")
+
+    login_a = c.post("/api/auth/login", json={"identifier": "2251220001", "password": "dau@123"}).json()
+    check(login_a["user"]["mustChangePassword"] is True, "student first login requires password change")
+    tok_a = login_a["accessToken"]
+    cp = c.post("/api/auth/change-password", headers=h(tok_a), json={"currentPassword": "dau@123", "newPassword": "SvNew@123"}).json()
+    check(cp["user"]["mustChangePassword"] is False, "first login password changed ok")
+
+    tok_b = c.post("/api/auth/login", json={"identifier": "GV001", "password": "GV@123"}).json()["accessToken"]
     check(c.get("/api/admin/users", headers=h(tok_a)).status_code == 403, "reader cannot access admin")
 
     # --- Admin tạo thủ thư, danh mục con, kệ có Dãy, ngày nghỉ lễ ---
@@ -93,7 +109,7 @@ with TestClient(app) as c:
     # --- Mức Hạn chế: chỉ xuất 10 trang đầu có Watermark & chặn tải ---
     r = c.get(f"/api/digital/{book['id']}/stream", headers=h(tok_a))
     doc = fitz.open(stream=r.content, filetype="pdf")
-    check(len(doc) == 10 and "SV001" in doc[0].get_text(), f"restricted pdf trimmed to 10 pages + watermark (got {len(doc)})")
+    check(len(doc) == 10 and "2251220001" in doc[0].get_text(), f"restricted pdf trimmed to 10 pages + watermark (got {len(doc)})")
     check(c.get(f"/api/digital/{book['id']}/download", headers=h(tok_a)).status_code == 403, "restricted download forbidden")
 
     # --- Tìm kiếm ngữ nghĩa có Snippet + gợi ý cá nhân hóa ---
@@ -148,7 +164,7 @@ with TestClient(app) as c:
 
     # --- Khóa tài khoản 2 tuần -> Đăng nhập báo 403 kèm lý do ---
     c.put(f"/api/admin/users/{uid_a}", headers=h(tok_admin), json={"status": "locked", "lockWeeks": 2, "lockReason": "Quá hạn nhiều lần"})
-    r = c.post("/api/auth/login", json={"identifier": "SV001", "password": "123456"})
+    r = c.post("/api/auth/login", json={"identifier": "2251220001", "password": "SvNew@123"})
     check(r.status_code == 403 and "Quá hạn nhiều lần" in r.json()["detail"], "locked login returns 403 + reason")
 
     # --- System Logs & AI Pipeline Stats ---

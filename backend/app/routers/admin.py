@@ -25,15 +25,20 @@ EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 # ---------------------------------------------------------------- Người dùng
 class UserCreate(BaseModel):
     name: str = Field(min_length=2, max_length=150)
-    email: str
+    email: str | None = None
     code: str = Field(min_length=2, max_length=50)
     role: Literal["reader", "librarian", "admin"] = "reader"
     type: Literal["student", "lecturer", "staff"] = "student"
+    className: str = Field(default="", max_length=50)
+    subject: str = Field(default="", max_length=120)
+    mustChangePassword: bool = False
     password: str = Field(min_length=6, max_length=72)
 
     @field_validator("email")
     @classmethod
-    def _email(cls, v: str) -> str:
+    def _email(cls, v: str | None) -> str | None:
+        if v is None or not v.strip():
+            return None
         v = v.strip().lower()
         if not EMAIL_RE.match(v):
             raise ValueError("Email không hợp lệ")
@@ -46,6 +51,9 @@ class UserUpdate(BaseModel):
     code: str | None = Field(default=None, min_length=2, max_length=50)
     role: Literal["reader", "librarian", "admin"] | None = None
     type: Literal["student", "lecturer", "staff"] | None = None
+    className: str | None = Field(default=None, max_length=50)
+    subject: str | None = Field(default=None, max_length=120)
+    mustChangePassword: bool | None = None
     status: Literal["active", "locked"] | None = None
     lockWeeks: int | None = Field(default=None, ge=0, le=52)
     lockReason: str | None = Field(default=None, max_length=255)
@@ -66,13 +74,22 @@ def list_users(db: Session = Depends(get_db)):
 @router.post("/users", status_code=201)
 def create_user(data: UserCreate, db: Session = Depends(get_db), me: User = Depends(get_current_user)):
     code = data.code.strip().upper()
-    if db.scalar(select(User).where(User.email == data.email)):
+    email = data.email or f"{code.lower()}@dau.edu.vn"
+    if db.scalar(select(User).where(User.email == email)):
         raise HTTPException(400, "Email đã tồn tại.")
     if db.scalar(select(User).where(func.upper(User.code) == code)):
         raise HTTPException(400, "Mã người dùng đã tồn tại.")
     u = User(
-        full_name=data.name.strip(), email=data.email, code=code, password_hash=hash_password(data.password),
-        role=data.role, user_type=_normalize_type(data.role, data.type), status="active",
+        full_name=data.name.strip(),
+        email=email,
+        code=code,
+        password_hash=hash_password(data.password),
+        role=data.role,
+        user_type=_normalize_type(data.role, data.type),
+        class_name=data.className.strip(),
+        subject=data.subject.strip(),
+        must_change_password=bool(data.mustChangePassword),
+        status="active",
     )
     db.add(u)
     db.flush()
@@ -102,6 +119,12 @@ def update_user(user_id: int, data: UserUpdate, db: Session = Depends(get_db), m
         u.code = code
     if data.name is not None:
         u.full_name = data.name.strip()
+    if data.className is not None:
+        u.class_name = data.className.strip()
+    if data.subject is not None:
+        u.subject = data.subject.strip()
+    if data.mustChangePassword is not None:
+        u.must_change_password = bool(data.mustChangePassword)
     if data.role is not None:
         u.role = data.role
     if data.type is not None or data.role is not None:

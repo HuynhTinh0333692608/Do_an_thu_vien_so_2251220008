@@ -33,11 +33,10 @@ export default function AuthProvider({ children }) {
         setUser(d.user);
         return d.user;
       },
-      async register(payload) {
-        const d = await api.post("/auth/register", payload);
-        setToken(d.accessToken);
-        setUser(d.user);
-        return d.user;
+      async changeFirstPassword(currentPassword, newPassword) {
+        const d = await api.post("/auth/change-password", { currentPassword, newPassword });
+        if (d?.user) setUser(d.user);
+        return d;
       },
     }),
     [user, loading, logout],

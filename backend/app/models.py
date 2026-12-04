@@ -25,6 +25,9 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(255))
     role: Mapped[str] = mapped_column(String(20), default="reader")  # reader | librarian | admin
     user_type: Mapped[str] = mapped_column(String(20), default="student")  # student | lecturer | staff
+    class_name: Mapped[str] = mapped_column(String(50), default="")  # VD: 22CT1..22CT5 (Sinh viên)
+    subject: Mapped[str] = mapped_column(String(120), default="")  # Môn giảng dạy (Giảng viên)
+    must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)
     status: Mapped[str] = mapped_column(String(20), default="active")  # active | locked
     locked_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     lock_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)

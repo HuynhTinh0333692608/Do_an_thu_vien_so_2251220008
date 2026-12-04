@@ -67,34 +67,21 @@ def _session(user: User) -> dict:
     return {"accessToken": create_access_token(user.id, user.role), "user": user_out(user)}
 
 
-@router.post("/register", status_code=201)
-def register(data: RegisterIn, db: Session = Depends(get_db)):
-    """Đăng ký tài khoản Độc giả (sinh viên / giảng viên). Tài khoản Thủ thư & Admin do Admin tạo."""
-    code = data.code.strip().upper()
-    if db.scalar(select(User).where(User.email == data.email)):
-        raise HTTPException(400, "Email này đã được đăng ký.")
-    if db.scalar(select(User).where(func.upper(User.code) == code)):
-        raise HTTPException(400, "Mã sinh viên/giảng viên này đã được đăng ký.")
-    user = User(
-        full_name=data.name.strip(),
-        email=data.email,
-        code=code,
-        password_hash=hash_password(data.password),
-        role="reader",
-        user_type=data.userType,
-        status="active",
+@router.post("/register", status_code=403)
+def register():
+    """Hệ thống sử dụng danh sách tài khoản nội bộ nhà trường (MSSV / Mã GV), không hỗ trợ tự đăng ký."""
+    raise HTTPException(
+        403,
+        "Hệ thống chỉ sử dụng tài khoản nội bộ nhà trường (MSSV / Mã GV). Vui lòng đăng nhập bằng mã số đã được cấp.",
     )
-    db.add(user)
-    db.commit()
-    return _session(user)
 
 
 @router.post("/login")
 def login(data: LoginIn, db: Session = Depends(get_db)):
     ident = data.identifier.strip()
-    user = db.scalar(select(User).where(or_(User.email == ident.lower(), func.upper(User.code) == ident.upper())))
+    user = db.scalar(select(User).where(or_(func.upper(User.code) == ident.upper(), User.email == ident.lower())))
     if not user or not verify_password(data.password, user.password_hash):
-        raise HTTPException(401, "Thông tin đăng nhập không chính xác.")
+        raise HTTPException(401, "Mã số hoặc mật khẩu không chính xác.")
     check_auto_unlock(db, user)
     db.commit()
     if user.status == "locked":
@@ -122,6 +109,9 @@ def update_me(data: ProfileIn, user: User = Depends(get_current_user), db: Sessi
 def change_password(data: PasswordIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if not verify_password(data.currentPassword, user.password_hash):
         raise HTTPException(400, "Mật khẩu hiện tại không đúng.")
+    if data.newPassword == data.currentPassword:
+        raise HTTPException(400, "Mật khẩu mới không được trùng với mật khẩu hiện tại.")
     user.password_hash = hash_password(data.newPassword)
+    user.must_change_password = False
     db.commit()
-    return {"message": "Đã đổi mật khẩu."}
+    return {"message": "Đã đổi mật khẩu thành công.", "user": user_out(user)}

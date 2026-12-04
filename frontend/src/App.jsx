@@ -9,6 +9,7 @@ import { useAuth } from "./context/authContext";
 import LibraryProvider from "./context/LibraryProvider";
 import { useLibrary } from "./context/libraryContext";
 import AuthPage from "./pages/AuthPage";
+import FirstLoginPasswordPage from "./components/FirstLoginPasswordPage";
 import AdminDashboard from "./pages/admin/AdminDashboard";
 import AiCatalogPage from "./pages/librarian/AiCatalogPage";
 import BooksManagePage from "./pages/librarian/BooksManagePage";
@@ -115,6 +116,7 @@ function Gate() {
     return <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm font-medium text-slate-500">Đang kiểm tra phiên đăng nhập…</div>;
   }
   if (!user) return <AuthPage />;
+  if (user.mustChangePassword) return <FirstLoginPasswordPage />;
   return (
     <LibraryProvider key={user.id}>
       <Workspace />
