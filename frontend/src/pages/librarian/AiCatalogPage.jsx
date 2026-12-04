@@ -261,21 +261,26 @@ export default function AiCatalogPage() {
                 )}
               </div>
             </div>
-            <div className="rounded-2xl border border-slate-200 bg-slate-900 p-5 text-xs text-emerald-300 shadow-sm">
-              <p className="mb-2 flex items-center gap-2 font-bold uppercase tracking-wide text-slate-400">
-                <ScanText size={14} /> Văn bản thô trích xuất ({ai.textLength} ký tự)
-              </p>
-              <pre className="max-h-60 overflow-auto whitespace-pre-wrap font-mono leading-relaxed">
-                {ai.rawText || "(Không trích xuất được văn bản)"}
-              </pre>
-            </div>
+            {ai && (
+              <div className="rounded-2xl border border-slate-200 bg-slate-900 p-5 text-xs text-emerald-300 shadow-sm">
+                <p className="mb-2 flex items-center gap-2 font-bold uppercase tracking-wide text-slate-400">
+                  <ScanText size={14} /> Văn bản thô trích xuất ({ai.textLength || 0} ký tự)
+                </p>
+                <pre className="max-h-60 overflow-auto whitespace-pre-wrap font-mono leading-relaxed">
+                  {ai.rawText || "(Không trích xuất được văn bản)"}
+                </pre>
+              </div>
+            )}
           </div>
 
           <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <p className="mb-4 flex items-center gap-2 text-sm font-bold text-violet-700">
-              <Sparkles size={16} /> Metadata AI điền sẵn — ngưỡng tin cậy {Math.round(config.confidenceThreshold * 100)}%
+            <p className="mb-4 flex items-center gap-2 text-sm font-bold text-red-700">
+              <Sparkles size={16} />{" "}
+              {ai
+                ? `Metadata AI điền sẵn — ngưỡng tin cậy ${Math.round(config.confidenceThreshold * 100)}%`
+                : "Nhập thông tin sách giấy truyền thống (Thủ công)"}
             </p>
-            {ai.notes?.length > 0 && (
+            {ai?.notes?.length > 0 && (
               <div className="mb-4 space-y-1 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
                 {ai.notes.map((n, i) => (
                   <p key={i} className="flex items-start gap-2">

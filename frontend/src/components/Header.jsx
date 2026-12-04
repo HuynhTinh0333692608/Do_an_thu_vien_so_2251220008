@@ -22,10 +22,10 @@ export default function Header({ page, onNavigate }) {
   const unread = notifications.filter((n) => !n.isRead).length;
 
   return (
-    <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/90 backdrop-blur">
+    <header className="sticky top-0 z-30 border-b border-red-100 bg-white/95 shadow-sm backdrop-blur">
       <div className="mx-auto flex max-w-7xl items-center gap-6 px-4 py-3">
         <button onClick={() => onNavigate("home")} className="flex items-center gap-2.5">
-          <span className="rounded-xl bg-gradient-to-br from-blue-700 to-indigo-700 p-2 text-white shadow">
+          <span className="rounded-xl bg-gradient-to-br from-red-700 via-red-600 to-rose-600 p-2 text-white shadow-md shadow-red-700/25">
             <Library size={20} />
           </span>
           <span className="text-left leading-tight">
@@ -38,13 +38,13 @@ export default function Header({ page, onNavigate }) {
             <button
               key={n.id}
               onClick={() => onNavigate(n.id)}
-              className={`relative flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-semibold transition ${
-                page === n.id ? "bg-blue-50 text-blue-700" : "text-slate-600 hover:bg-slate-100"
+              className={`relative flex items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-semibold transition ${
+                page === n.id ? "bg-red-50 text-red-700 ring-1 ring-red-200/70" : "text-slate-600 hover:bg-red-50/40 hover:text-red-700"
               }`}
             >
               <n.icon size={17} />
               <span className="hidden md:inline">{n.label}</span>
-              {n.id === "my" && badge > 0 && <span className="rounded-full bg-blue-600 px-1.5 text-[11px] font-bold text-white">{badge}</span>}
+              {n.id === "my" && badge > 0 && <span className="rounded-full bg-red-600 px-1.5 text-[11px] font-bold text-white">{badge}</span>}
             </button>
           ))}
         </nav>
@@ -70,7 +70,7 @@ export default function Header({ page, onNavigate }) {
                 {unread > 0 && (
                   <button
                     onClick={() => actions.readAllNotifications()}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline"
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-red-700 hover:underline"
                   >
                     <CheckCheck size={14} /> Đọc tất cả
                   </button>
@@ -82,7 +82,7 @@ export default function Header({ page, onNavigate }) {
                     <div
                       key={n.id}
                       onClick={() => !n.isRead && actions.readNotification(n.id)}
-                      className={`cursor-pointer px-4 py-3 text-xs transition hover:bg-slate-50 ${n.isRead ? "opacity-65" : "bg-blue-50/40"}`}
+                      className={`cursor-pointer px-4 py-3 text-xs transition hover:bg-slate-50 ${n.isRead ? "opacity-65" : "bg-red-50/40"}`}
                     >
                       <p className="font-bold text-slate-900">{n.title}</p>
                       <p className="mt-0.5 leading-relaxed text-slate-600">{n.message}</p>

@@ -101,7 +101,7 @@ function AdminWorkspace() {
 function Workspace() {
   const { currentUser } = useLibrary();
   return (
-    <div className="min-h-screen bg-slate-50">
+    <div className="min-h-screen bg-[#faf7f7]">
       {currentUser.role === "reader" && <ReaderPortal />}
       {currentUser.role === "librarian" && <LibrarianWorkspace />}
       {currentUser.role === "admin" && <AdminWorkspace />}

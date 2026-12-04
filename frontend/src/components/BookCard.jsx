@@ -77,14 +77,14 @@ export default function BookCard({ book, score, snippet, reason, onRead }) {
         <h3 className="line-clamp-2 text-[15px] font-bold leading-snug text-slate-900">{book.title}</h3>
         <p className="mt-1 text-xs text-slate-500">{[book.author, book.year].filter(Boolean).join(" · ")}</p>
         {snippet ? (
-          <p className="mt-2 line-clamp-3 rounded-lg bg-violet-50/70 px-2.5 py-1.5 text-xs italic leading-relaxed text-violet-900">“{snippet}”</p>
+          <p className="mt-2 line-clamp-3 rounded-xl bg-red-50/70 px-2.5 py-1.5 text-xs italic leading-relaxed text-red-900">“{snippet}”</p>
         ) : (
           book.summary && <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-slate-600">{book.summary}</p>
         )}
 
-        <div className="mt-3 space-y-1.5 rounded-xl bg-slate-50 p-3 text-xs">
+        <div className="mt-3 space-y-1.5 rounded-xl border border-slate-100 bg-slate-50/80 p-3 text-xs">
           <p className="flex items-center gap-2 text-slate-700">
-            <MapPin size={14} className="shrink-0 text-blue-600" />
+            <MapPin size={14} className="shrink-0 text-red-600" />
             <span className="font-semibold">{book.shelfLabel}</span>
           </p>
           {hasPhysical ? (
@@ -104,13 +104,13 @@ export default function BookCard({ book, score, snippet, reason, onRead }) {
         <div className="mt-2.5 flex gap-2">
           <button
             onClick={() => setModal("cite")}
-            className="flex flex-1 items-center justify-center gap-1 rounded-lg bg-slate-100 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-200"
+            className="flex flex-1 items-center justify-center gap-1 rounded-xl border border-slate-200/80 bg-white py-1.5 text-[11px] font-semibold text-slate-600 transition hover:border-red-200 hover:bg-red-50/40 hover:text-red-700"
           >
             <Quote size={12} /> Trích dẫn
           </button>
           <button
             onClick={() => setModal("summary")}
-            className="flex flex-1 items-center justify-center gap-1 rounded-lg bg-violet-50 py-1.5 text-[11px] font-semibold text-violet-700 hover:bg-violet-100"
+            className="flex flex-1 items-center justify-center gap-1 rounded-xl border border-red-200/70 bg-red-50/80 py-1.5 text-[11px] font-semibold text-red-700 transition hover:bg-red-100"
           >
             <Sparkles size={12} /> Tóm tắt 3 ý
           </button>
@@ -127,7 +127,7 @@ export default function BookCard({ book, score, snippet, reason, onRead }) {
               </p>
             </div>
           )}
-          {myBorrow && <p className="rounded-xl bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700">Bạn đang mượn cuốn này.</p>}
+          {myBorrow && <p className="rounded-xl bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 ring-1 ring-red-100">Bạn đang mượn cuốn này.</p>}
           <div className="flex gap-2">
             {isReader && hasPhysical && !myRes && !myBorrow && (
               counts.available > 0 ? (

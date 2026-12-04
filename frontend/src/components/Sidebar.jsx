@@ -11,9 +11,9 @@ export default function Sidebar({ title, items, active, onSelect }) {
   const { logout } = useAuth();
   const [profile, setProfile] = useState(false);
   return (
-    <aside className="sticky top-0 flex h-screen w-64 shrink-0 flex-col border-r border-slate-200 bg-white">
-      <div className="flex items-center gap-2.5 border-b border-slate-100 px-5 py-4">
-        <span className="rounded-xl bg-gradient-to-br from-blue-700 to-indigo-700 p-2 text-white shadow">
+    <aside className="sticky top-0 flex h-screen w-64 shrink-0 flex-col border-r border-red-100 bg-white shadow-sm">
+      <div className="flex items-center gap-2.5 border-b border-red-100/80 px-5 py-4">
+        <span className="rounded-xl bg-gradient-to-br from-red-700 via-red-600 to-rose-600 p-2 text-white shadow-md shadow-red-700/25">
           <Library size={20} />
         </span>
         <div className="leading-tight">
@@ -27,7 +27,7 @@ export default function Sidebar({ title, items, active, onSelect }) {
             key={it.id}
             onClick={() => onSelect(it.id)}
             className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
-              active === it.id ? "bg-blue-50 text-blue-700" : "text-slate-600 hover:bg-slate-100"
+              active === it.id ? "bg-red-50 text-red-700 ring-1 ring-red-200/70 shadow-xs" : "text-slate-600 hover:bg-red-50/40 hover:text-red-700"
             }`}
           >
             <it.icon size={18} />

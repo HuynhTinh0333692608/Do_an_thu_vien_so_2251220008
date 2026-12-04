@@ -45,8 +45,8 @@ export function CitationModal({ book, onClose }) {
         {list.map((c) => (
           <div key={c.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
             <div className="mb-1.5 flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wide text-blue-700">{c.label}</span>
-              <button onClick={() => copy(c.id, c.text)} className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-blue-700">
+              <span className="text-xs font-bold uppercase tracking-wide text-red-700">{c.label}</span>
+              <button onClick={() => copy(c.id, c.text)} className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-red-700">
                 {copied === c.id ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
                 {copied === c.id ? "Đã sao chép" : "Sao chép"}
               </button>
@@ -79,7 +79,8 @@ export function QuickSummaryModal({ book, onClose }) {
 
   return (
     <Modal
-      title={`AI Tóm tắt 3 ý chính: ${book.title}`}
+      wide
+      title={`Tóm tắt nội dung: ${book.title}`}
       onClose={onClose}
       footer={
         <button onClick={onClose} className={btnSecondary}>
@@ -88,25 +89,41 @@ export function QuickSummaryModal({ book, onClose }) {
       }
     >
       {loading ? (
-        <div className="flex items-center justify-center gap-2 py-10 text-sm text-slate-500">
-          <LoaderCircle size={18} className="animate-spin text-violet-600" /> AI đang tổng hợp 3 ý chính…
+        <div className="flex flex-col items-center justify-center gap-3 py-12 text-sm text-slate-500">
+          <LoaderCircle size={24} className="animate-spin text-red-600" />
+          <span>AI đang tổng hợp 3 ý chính của tài liệu…</span>
         </div>
       ) : data ? (
-        <div className="space-y-4">
-          <p className="flex items-center gap-2 text-xs text-slate-500">
-            <Clock size={14} /> Ước lượng đọc: <b>~{data.readMinutes} phút</b> ({data.wordCount.toLocaleString("vi-VN")} từ)
-          </p>
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-100 bg-gradient-to-r from-red-50/90 to-rose-50/60 px-4 py-3">
+            <div>
+              <p className="text-sm font-bold text-slate-900">{book.title}</p>
+              <p className="mt-0.5 text-xs text-slate-600">
+                {book.author || "Chưa rõ tác giả"}
+                {book.year ? ` · Xuất bản năm ${book.year}` : ""}
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-xs font-semibold text-red-700 shadow-sm ring-1 ring-red-100">
+              <Clock size={13} /> Đọc nhanh ~{data.readMinutes} phút ({data.wordCount.toLocaleString("vi-VN")} từ)
+            </span>
+          </div>
+
           <ol className="space-y-3">
             {data.bullets.map((b, i) => (
-              <li key={i} className="flex gap-3 rounded-xl border border-violet-100 bg-violet-50/60 p-3.5 text-sm leading-relaxed text-slate-800">
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-violet-600 text-xs font-bold text-white">{i + 1}</span>
-                <span>{b}</span>
+              <li
+                key={i}
+                className="flex items-start gap-3.5 rounded-2xl border border-slate-200/80 bg-white p-4 text-sm leading-relaxed text-slate-700 shadow-sm transition hover:border-red-200"
+              >
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-red-700 to-rose-600 text-xs font-extrabold text-white shadow-sm">
+                  {i + 1}
+                </span>
+                <span className="pt-0.5">{b}</span>
               </li>
             ))}
           </ol>
         </div>
       ) : (
-        <p className="text-sm text-slate-500">Không thể tạo tóm tắt cho tài liệu này.</p>
+        <p className="py-6 text-center text-sm text-slate-500">Không thể tạo tóm tắt cho tài liệu này.</p>
       )}
     </Modal>
   );

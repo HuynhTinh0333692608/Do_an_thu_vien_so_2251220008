@@ -51,7 +51,7 @@ export default function HomePage({ onOpenCatalog, onRead }) {
     <div>
       <section className="relative overflow-hidden">
         <div className="absolute inset-0 bg-cover bg-center" style={{ backgroundImage: "url(/library-hero.jpg)" }} />
-        <div className="absolute inset-0 bg-gradient-to-br from-slate-900/90 via-blue-950/85 to-indigo-900/80" />
+        <div className="absolute inset-0 bg-gradient-to-br from-slate-950/92 via-red-950/86 to-rose-900/80" />
         <div className="relative mx-auto max-w-4xl px-4 py-16 text-center text-white">
           <p className="animate-fade-up mx-auto mb-4 inline-flex items-center gap-2 rounded-full bg-white/10 px-4 py-1.5 text-xs font-semibold ring-1 ring-white/20">
             <Sparkles size={14} className="text-amber-300" /> Thư viện số & truyền thống tích hợp AI
@@ -65,7 +65,7 @@ export default function HomePage({ onOpenCatalog, onRead }) {
               <button
                 type="button"
                 onClick={() => setMode("keyword")}
-                className={`flex items-center gap-2 rounded-full px-4 py-1.5 text-sm font-semibold transition ${mode === "keyword" ? "bg-white text-blue-800" : "text-white/80"}`}
+                className={`flex items-center gap-2 rounded-full px-4 py-1.5 text-sm font-semibold transition ${mode === "keyword" ? "bg-white text-red-800 shadow-sm" : "text-white/80 hover:text-white"}`}
               >
                 <Search size={14} /> Từ khóa
               </button>
@@ -75,7 +75,7 @@ export default function HomePage({ onOpenCatalog, onRead }) {
               <button
                 type="button"
                 onClick={() => setMode("semantic")}
-                className={`flex items-center gap-2 rounded-full px-4 py-1.5 text-sm font-semibold transition ${mode === "semantic" ? "bg-violet-500 text-white" : "text-white/80"}`}
+                className={`flex items-center gap-2 rounded-full px-4 py-1.5 text-sm font-semibold transition ${mode === "semantic" ? "bg-gradient-to-r from-red-600 to-rose-500 text-white shadow-sm" : "text-white/80 hover:text-white"}`}
               >
                 <Sparkles size={14} /> Ngữ nghĩa AI
               </button>
@@ -89,7 +89,7 @@ export default function HomePage({ onOpenCatalog, onRead }) {
               />
               <button
                 type="submit"
-                className={`flex items-center gap-2 px-6 font-semibold text-white transition ${mode === "semantic" ? "bg-violet-600 hover:bg-violet-700" : "bg-blue-700 hover:bg-blue-800"}`}
+                className="flex items-center gap-2 bg-gradient-to-r from-red-700 to-rose-600 px-6 font-semibold text-white transition hover:from-red-800 hover:to-rose-700"
               >
                 {loading ? <LoaderCircle size={18} className="animate-spin" /> : <Search size={18} />}
                 Tìm kiếm

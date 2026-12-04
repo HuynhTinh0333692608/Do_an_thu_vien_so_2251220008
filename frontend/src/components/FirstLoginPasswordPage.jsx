@@ -30,10 +30,12 @@ export default function FirstLoginPasswordPage() {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-10">
-      <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-8 shadow-lg">
+    <div className="flex min-h-screen items-center justify-center bg-[#faf7f7] px-4 py-10">
+      <div className="w-full max-w-md overflow-hidden rounded-3xl border border-red-100 bg-white shadow-xl">
+        <div className="h-1.5 w-full bg-gradient-to-r from-red-800 via-red-600 to-rose-500" />
+        <div className="p-8">
         <div className="mb-6 flex items-center gap-3">
-          <span className="rounded-xl bg-blue-700 p-2.5 text-white">
+          <span className="rounded-xl bg-gradient-to-br from-red-700 to-rose-600 p-2.5 text-white shadow-md shadow-red-700/20">
             <Library size={22} />
           </span>
           <div>
@@ -121,6 +123,7 @@ export default function FirstLoginPasswordPage() {
             </button>
           </div>
         </form>
+        </div>
       </div>
     </div>
   );
