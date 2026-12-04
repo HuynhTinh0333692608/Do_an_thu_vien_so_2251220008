@@ -4,7 +4,7 @@
 3. Xác nhận hoàn thành nghĩa vụ thư viện / Ra trường (Library Clearance + PDF)
 4. Quản lý Phòng máy tính (90 phút/lượt), Phòng học nhóm & Tủ gửi đồ (Space Management)
 """
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -240,6 +240,58 @@ def clearance_pdf(user_id: int, db: Session = Depends(get_db), staff: User = Dep
 
 
 # ================================================================ 4. PHÒNG MÁY (90 PHÚT) & PHÒNG HỌC NHÓM / TỦ ĐỒ
+NO_SHOW_MINUTES = 5
+
+
+def release_expired_space_bookings(db: Session) -> int:
+    """Tự động hủy lượt đặt trước quá 5 phút không Check-in và giải phóng lượt sử dụng đã hết giờ."""
+    now = utcnow()
+    released = 0
+    # 1. Quá 5 phút từ thời gian đặt (scheduled_at) mà chưa đến Check-in → Hủy & trả vị trí trống
+    pending = db.scalars(select(SpaceBooking).where(SpaceBooking.status == "BOOKED")).all()
+    for b in pending:
+        sched = b.scheduled_at or b.due_at
+        if sched and now > sched + timedelta(minutes=NO_SHOW_MINUTES):
+            b.status = "NO_SHOW"
+            b.checked_out_at = now
+            if b.resource:
+                b.resource.status = "AVAILABLE"
+                push_notification(
+                    db,
+                    b.user_id,
+                    f"Hủy đặt chỗ {b.resource.code} do quá 5 phút",
+                    f"Lượt đặt {b.resource.name} ({b.resource.code}) đã tự động hủy vì quá {NO_SHOW_MINUTES} phút không đến nhận chỗ. Vị trí đã được mở trống trở lại.",
+                    "warning",
+                )
+            released += 1
+    # 2. Lượt đang sử dụng (ACTIVE) đã hết thời lượng → Hoàn tất & trả vị trí trống
+    active = db.scalars(select(SpaceBooking).where(SpaceBooking.status == "ACTIVE", SpaceBooking.due_at < now)).all()
+    for b in active:
+        b.status = "COMPLETED"
+        b.checked_out_at = now
+        if b.resource:
+            b.resource.status = "AVAILABLE"
+        released += 1
+    if released:
+        db.commit()
+    return released
+
+
+def _parse_iso_utc(raw: str | None) -> datetime | None:
+    if not raw or not raw.strip():
+        return None
+    s = raw.strip().replace("Z", "+00:00")
+    try:
+        dt = datetime.fromisoformat(s)
+        if dt.tzinfo is not None:
+            from datetime import timezone as _tz
+
+            dt = dt.astimezone(_tz.utc).replace(tzinfo=None)
+        return dt
+    except ValueError as exc:
+        raise HTTPException(400, "Định dạng ngày giờ đặt chỗ không hợp lệ.") from exc
+
+
 class SpaceCreateIn(BaseModel):
     code: str = Field(min_length=2, max_length=30)
     name: str = Field(min_length=2, max_length=120)
@@ -251,17 +303,24 @@ class SpaceCreateIn(BaseModel):
 class SpaceBookIn(BaseModel):
     userId: int | None = None
     minutes: int = Field(default=90, ge=15, le=240)
+    scheduledAt: str | None = None  # ISO UTC từ datetime-local; nếu có -> BOOKED (tự hủy sau 5 phút nếu không Check-in)
     note: str = Field(default="", max_length=200)
 
 
 @router.get("/spaces")
 def list_spaces(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    release_expired_space_bookings(db)
     resources = db.scalars(select(SpaceResource).order_by(SpaceResource.kind, SpaceResource.code)).all()
-    active_bookings = db.scalars(select(SpaceBooking).where(SpaceBooking.status == "ACTIVE")).all()
-    by_res = {b.resource_id: b for b in active_bookings}
+    live_bookings = db.scalars(select(SpaceBooking).where(SpaceBooking.status.in_(("ACTIVE", "BOOKED")))).all()
+    by_res = {b.resource_id: b for b in live_bookings}
     out = []
     for r in resources:
         b = by_res.get(r.id)
+        if b:
+            st = "BOOKED" if b.status == "BOOKED" else "IN_USE"
+        else:
+            st = "MAINTENANCE" if r.status == "MAINTENANCE" else "AVAILABLE"
+        sched = b.scheduled_at if b else None
         out.append(
             {
                 "id": r.id,
@@ -270,13 +329,16 @@ def list_spaces(db: Session = Depends(get_db), user: User = Depends(get_current_
                 "kind": r.kind,
                 "location": r.location,
                 "capacity": r.capacity,
-                "status": "IN_USE" if b else r.status,
+                "status": st,
                 "booking": (
                     {
                         "id": b.id,
+                        "status": b.status,
                         "userId": b.user_id,
                         "userName": b.user.full_name,
                         "userCode": b.user.code,
+                        "scheduledAt": ms(sched),
+                        "noShowDeadline": ms(sched + timedelta(minutes=NO_SHOW_MINUTES)) if (sched and b.status == "BOOKED") else None,
                         "checkedInAt": ms(b.checked_in_at),
                         "dueAt": ms(b.due_at),
                         "note": b.note,
@@ -302,6 +364,7 @@ def create_space(data: SpaceCreateIn, db: Session = Depends(get_db), staff: User
 
 @router.post("/spaces/{resource_id}/book", status_code=201)
 def book_space(resource_id: int, data: SpaceBookIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    release_expired_space_bookings(db)
     res = db.get(SpaceResource, resource_id)
     if not res:
         raise HTTPException(404, "Không tìm thấy máy tính/phòng/tủ đồ.")
@@ -313,23 +376,46 @@ def book_space(resource_id: int, data: SpaceBookIn, db: Session = Depends(get_db
         if not target_user:
             raise HTTPException(404, "Không tìm thấy độc giả.")
     ensure_active(target_user)
-    if db.scalar(select(SpaceBooking.id).where(SpaceBooking.resource_id == res.id, SpaceBooking.status == "ACTIVE").limit(1)):
-        raise HTTPException(400, f"{res.name} hiện đang có người sử dụng.")
+    if db.scalar(select(SpaceBooking.id).where(SpaceBooking.resource_id == res.id, SpaceBooking.status.in_(("ACTIVE", "BOOKED"))).limit(1)):
+        raise HTTPException(400, f"{res.name} hiện đang có người đặt hoặc sử dụng.")
     # Quy định: mỗi độc giả tối đa 01 máy tính cùng lúc (90 phút/lượt)
     if res.kind == "PC":
         existing_pc = db.scalar(
             select(SpaceBooking.id)
             .join(SpaceResource, SpaceResource.id == SpaceBooking.resource_id)
-            .where(SpaceBooking.user_id == target_user.id, SpaceBooking.status == "ACTIVE", SpaceResource.kind == "PC")
+            .where(SpaceBooking.user_id == target_user.id, SpaceBooking.status.in_(("ACTIVE", "BOOKED")), SpaceResource.kind == "PC")
             .limit(1)
         )
         if existing_pc:
-            raise HTTPException(400, "Mỗi độc giả chỉ được sử dụng tối đa 01 máy tính tại một thời điểm (90 phút/lượt).")
+            raise HTTPException(400, "Mỗi độc giả chỉ được đặt/sử dụng tối đa 01 máy tính tại một thời điểm (90 phút/lượt).")
     minutes = min(data.minutes, 90) if res.kind == "PC" else data.minutes
     now = utcnow()
+    sched = _parse_iso_utc(data.scheduledAt)
+    if sched is not None:
+        if sched < now - timedelta(minutes=2):
+            raise HTTPException(400, "Thời gian đặt chỗ không được ở trong quá khứ.")
+        b = SpaceBooking(
+            resource_id=res.id,
+            user_id=target_user.id,
+            scheduled_at=sched,
+            checked_in_at=None,
+            due_at=sched + timedelta(minutes=minutes),
+            status="BOOKED",
+            note=data.note.strip(),
+        )
+        res.status = "RESERVED"
+        db.add(b)
+        db.commit()
+        return {
+            "id": b.id,
+            "status": "BOOKED",
+            "message": f"Đã đặt lịch {res.name} ({res.code}) ({minutes} phút). Vui lòng bấm Check-in trong vòng {NO_SHOW_MINUTES} phút kể từ giờ đặt, nếu không hệ thống sẽ tự hủy và mở trống vị trí.",
+        }
+
     b = SpaceBooking(
         resource_id=res.id,
         user_id=target_user.id,
+        scheduled_at=now,
         checked_in_at=now,
         due_at=now + timedelta(minutes=minutes),
         status="ACTIVE",
@@ -338,18 +424,36 @@ def book_space(resource_id: int, data: SpaceBookIn, db: Session = Depends(get_db
     res.status = "IN_USE"
     db.add(b)
     db.commit()
-    return {"id": b.id, "message": f"Đã nhận {res.name} ({res.code}) cho {target_user.full_name} ({minutes} phút)."}
+    return {"id": b.id, "status": "ACTIVE", "message": f"Đã nhận {res.name} ({res.code}) cho {target_user.full_name} ({minutes} phút)."}
+
+
+@router.post("/spaces/bookings/{booking_id}/checkin")
+def checkin_space(booking_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    release_expired_space_bookings(db)
+    b = db.get(SpaceBooking, booking_id)
+    if not b or b.status != "BOOKED":
+        raise HTTPException(404, "Lượt đặt chỗ không tồn tại hoặc đã tự động hủy do quá 5 phút.")
+    if user.role == "reader" and b.user_id != user.id:
+        raise HTTPException(403, "Bạn không thể Check-in cho lượt đặt của người khác.")
+    now = utcnow()
+    duration = max(15, int((b.due_at - (b.scheduled_at or now)).total_seconds() // 60)) if b.due_at else 90
+    b.status = "ACTIVE"
+    b.checked_in_at = now
+    b.due_at = now + timedelta(minutes=duration)
+    b.resource.status = "IN_USE"
+    db.commit()
+    return {"message": f"Đã Check-in nhận {b.resource.name} ({b.resource.code}). Chúc bạn học tập hiệu quả!"}
 
 
 @router.post("/spaces/bookings/{booking_id}/checkout")
 def checkout_space(booking_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     b = db.get(SpaceBooking, booking_id)
-    if not b or b.status != "ACTIVE":
-        raise HTTPException(404, "Không tìm thấy lượt sử dụng đang hoạt động.")
+    if not b or b.status not in ("ACTIVE", "BOOKED"):
+        raise HTTPException(404, "Không tìm thấy lượt đặt/sử dụng đang hoạt động.")
     if user.role == "reader" and b.user_id != user.id:
-        raise HTTPException(403, "Bạn không thể trả chỗ của người khác.")
+        raise HTTPException(403, "Bạn không thể hủy/trả chỗ của người khác.")
     b.status = "COMPLETED"
     b.checked_out_at = utcnow()
     b.resource.status = "AVAILABLE"
     db.commit()
-    return {"message": f"Đã trả {b.resource.name} ({b.resource.code})."}
+    return {"message": f"Đã trả/hủy {b.resource.name} ({b.resource.code}). Vị trí đã trống trở lại."}

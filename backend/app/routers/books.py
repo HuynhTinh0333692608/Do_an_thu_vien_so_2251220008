@@ -12,7 +12,7 @@ from .. import config
 from ..database import get_db
 from ..deps import get_current_user, require_roles
 from ..models import Book, BookCopy, BookReview, BorrowRecord, Category, Favorite, Holiday, Reservation, SearchHistory, Shelf, User
-from ..services import ai_extract, search
+from ..services import ai_extract, groq_ai, search
 from ..services.audit import write_log
 from ..services.serializers import book_out, ms
 from ..services.settings_service import get_settings
@@ -169,6 +169,16 @@ async def _save_upload(file: UploadFile, dest: Path) -> int:
     return size
 
 
+def _match_category(name: str, categories: list[Category]) -> int | None:
+    if not name or not categories:
+        return None
+    target = search.fold(name)
+    for c in categories:
+        if search.fold(c.name) == target or target in search.fold(c.name) or search.fold(c.name) in target:
+            return c.id
+    return None
+
+
 @router.post("/ai/analyze")
 async def analyze(
     file: UploadFile = File(...),
@@ -180,29 +190,79 @@ async def analyze(
     if ext not in DOC_EXT | ai_extract.IMAGE_EXT:
         raise HTTPException(400, "Chỉ hỗ trợ PDF, Word (.doc/.docx) và ảnh (JPG, PNG…).")
     cfg = get_settings(db)
+    categories = db.scalars(select(Category)).all()
+    shelves = db.scalars(select(Shelf)).all()
+    cat_names = [c.name for c in categories]
+
     notes: list[str] = []
     text, info = "", {}
+    groq_data: dict | None = None
+
     if ocr_text and ocr_text.strip():
         text = ocr_text.strip()
         notes.append("Đã nhận dạng chữ trên ảnh bằng Tesseract.js OCR (trình duyệt).")
+        groq_data = groq_ai.analyze_document_text(text, file.filename or "", cat_names)
     else:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / f"upload{ext}"
             await _save_upload(file, path)
-            try:
-                text, info = ai_extract.extract_text(path, ext, notes)
-            except Exception as exc:  # noqa: BLE001
-                # Fallback nhập tay khi tệp bị lỗi/khóa mật khẩu (NFR)
-                notes.append(f"Không trích xuất được nội dung tự động ({exc}). Bạn vẫn có thể nhập thông tin thủ công.")
-    categories = db.scalars(select(Category)).all()
-    shelves = db.scalars(select(Shelf)).all()
+            if ext in ai_extract.IMAGE_EXT and config.GROQ_API_KEY:
+                groq_data = groq_ai.analyze_book_cover_image(path, cat_names)
+                if groq_data:
+                    text = (groq_data.get("raw_text") or groq_data.get("title") or "").strip()
+                    notes.append("Đã nhận dạng ảnh bìa và phân tích nội dung bằng Groq Vision AI (Llama 4).")
+            if not groq_data:
+                try:
+                    text, info = ai_extract.extract_text(path, ext, notes)
+                except Exception as exc:  # noqa: BLE001
+                    notes.append(f"Không trích xuất được nội dung tự động ({exc}). Bạn vẫn có thể nhập thông tin thủ công.")
+                if ext in DOC_EXT and text and config.GROQ_API_KEY:
+                    groq_data = groq_ai.analyze_document_text(text, file.filename or "", cat_names)
+                    if groq_data:
+                        notes.append("Đã phân tích & tóm tắt nội dung tệp bằng Groq AI (Llama 3.3 70B).")
+
     result = ai_extract.infer_metadata(text, info, file.filename or "", categories, shelves, cfg["confidenceThreshold"])
+
+    if groq_data:
+        g_title = str(groq_data.get("title") or "").strip()
+        g_author = str(groq_data.get("author") or "").strip()
+        g_summary = str(groq_data.get("summary") or "").strip()
+        g_year = groq_data.get("year")
+        try:
+            g_year = int(g_year) if g_year is not None and str(g_year).strip().isdigit() else None
+            if g_year and not (1800 <= g_year <= 2100):
+                g_year = None
+        except Exception:  # noqa: BLE001
+            g_year = None
+        g_cat_id = _match_category(str(groq_data.get("category") or ""), categories)
+
+        if g_title:
+            result["title"] = g_title[:250]
+            result["confidence"]["title"] = 0.96
+        if g_author:
+            result["author"] = g_author[:200]
+            result["confidence"]["author"] = 0.94
+        if g_year:
+            result["year"] = g_year
+            result["confidence"]["year"] = 0.95
+        if g_summary:
+            result["summary"] = g_summary[:1500]
+            result["confidence"]["summary"] = 0.95
+        if g_cat_id:
+            result["categoryId"] = g_cat_id
+            result["confidence"]["category"] = 0.94
+            matched_shelf = next((s.id for s in shelves if s.category_id == g_cat_id), None)
+            if matched_shelf:
+                result["shelfId"] = matched_shelf
+        result["lowConfidence"] = any(v < cfg["confidenceThreshold"] for v in result["confidence"].values())
+
     result.update(
         {
             "rawText": text[:1800],
             "textLength": len(text),
             "fileKind": "image" if ext in ai_extract.IMAGE_EXT else "document",
-            "ocrAvailable": ai_extract.ocr_available(),
+            "ocrAvailable": bool(config.GROQ_API_KEY) or ai_extract.ocr_available(),
+            "aiEngine": "groq" if groq_data else "local",
             "notes": notes,
         }
     )

@@ -54,3 +54,8 @@ for _d in (DOCUMENTS_DIR, COVERS_DIR):
     _d.mkdir(parents=True, exist_ok=True)
 
 MAX_UPLOAD_MB = 100
+
+# Groq AI (Vision đọc bìa sách + LLM phân tích/tóm tắt PDF & Word)
+GROQ_API_KEY = _env("GROQ_API_KEY", "").strip()
+GROQ_VISION_MODEL = _env("GROQ_VISION_MODEL", "meta-llama/llama-4-scout-17b-16e-instruct")
+GROQ_TEXT_MODEL = _env("GROQ_TEXT_MODEL", "llama-3.3-70b-versatile")

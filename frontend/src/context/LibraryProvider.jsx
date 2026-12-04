@@ -213,6 +213,7 @@ export default function LibraryProvider({ children }) {
       checkClearance: (userId) => call(() => api.get(`/operations/clearance/${userId}`), false),
       createSpace: (payload) => call(() => api.post("/operations/spaces", payload)),
       bookSpace: (resourceId, payload) => call(() => api.post(`/operations/spaces/${resourceId}/book`, payload)),
+      checkinSpace: (bookingId) => call(() => api.post(`/operations/spaces/bookings/${bookingId}/checkin`)),
       checkoutSpace: (bookingId) => call(() => api.post(`/operations/spaces/bookings/${bookingId}/checkout`)),
       refresh: loadAll,
     };

@@ -16,6 +16,12 @@ const REQ_LABELS = {
   REJECTED: "Từ chối",
 };
 
+const defaultLocalDatetime = () => {
+  const d = new Date(Date.now() + 60 * 1000);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+
 /** Phiếu giữ chỗ, sách đang mượn (gia hạn), lịch sử, đề xuất mua sách, phòng máy 90p, yêu thích, phạt, lịch sử tìm kiếm. */
 export default function MyLibraryPage({ onRead }) {
   const {
@@ -23,6 +29,8 @@ export default function MyLibraryPage({ onRead }) {
   } = useLibrary();
   const [tab, setTab] = useState("reserve");
   const [reqForm, setReqForm] = useState({ title: "", author: "", year: "", reason: "" });
+  const [spaceTime, setSpaceTime] = useState(() => defaultLocalDatetime());
+  const [spaceMinutes, setSpaceMinutes] = useState(90);
   const now = useNow(1000);
 
   const unpaid = penalties.filter((p) => !p.paid).reduce((s, p) => s + p.amount, 0);
@@ -211,41 +219,111 @@ export default function MyLibraryPage({ onRead }) {
         ))}
 
       {tab === "spaces" && (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {spaces.map((s) => {
-            const mine = s.booking?.userId === currentUser.id;
-            const left = s.booking ? s.booking.dueAt - now : 0;
-            return (
-              <div key={s.id} className={`rounded-2xl border p-4 shadow-sm ${mine ? "border-blue-300 bg-blue-50/50" : "border-slate-200 bg-white"}`}>
-                <div className="mb-2 flex items-center justify-between">
-                  <span className="font-mono text-xs font-bold text-blue-700">{s.code}</span>
-                  <Pill className={s.booking ? "bg-amber-50 text-amber-700 ring-amber-200" : "bg-emerald-50 text-emerald-700 ring-emerald-200"}>
-                    {mine ? "Bạn đang dùng" : s.booking ? "Đã có người" : "Còn trống"}
-                  </Pill>
-                </div>
-                <p className="font-bold text-slate-900">{s.name}</p>
-                <p className="text-xs text-slate-500">
-                  {s.location} · {s.capacity} chỗ
-                </p>
-                {mine ? (
-                  <div className="mt-3 space-y-2">
-                    <p className="font-mono text-sm font-extrabold text-blue-700">Còn lại: {formatCountdown(left)}</p>
-                    <button onClick={() => run(actions.checkoutSpace(s.booking.id))} className={`${btnSecondary} w-full !py-1.5 !text-xs`}>
-                      Trả chỗ
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    disabled={!!s.booking}
-                    onClick={() => run(actions.bookSpace(s.id, { minutes: s.kind === "PC" ? 90 : 120 }))}
-                    className={`${btnPrimary} mt-3 w-full !py-1.5 !text-xs`}
-                  >
-                    {s.booking ? "Đang sử dụng" : `Đặt chỗ (${s.kind === "PC" ? "90 phút" : "120 phút"})`}
-                  </button>
-                )}
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-end justify-between gap-4 rounded-2xl border border-blue-200 bg-blue-50/60 p-4">
+            <div className="flex flex-wrap items-end gap-4">
+              <div>
+                <label className="mb-1 block text-xs font-bold uppercase text-slate-600">Ngày & Giờ đặt chỗ</label>
+                <input
+                  type="datetime-local"
+                  value={spaceTime}
+                  onChange={(e) => setSpaceTime(e.target.value)}
+                  className={inputCls}
+                />
               </div>
-            );
-          })}
+              <div>
+                <label className="mb-1 block text-xs font-bold uppercase text-slate-600">Thời lượng sử dụng</label>
+                <select value={spaceMinutes} onChange={(e) => setSpaceMinutes(Number(e.target.value))} className={inputCls}>
+                  <option value={30}>30 phút</option>
+                  <option value={60}>60 phút</option>
+                  <option value={90}>90 phút (tối đa cho Máy tính)</option>
+                  <option value={120}>120 phút (Phòng nhóm / Tủ đồ)</option>
+                </select>
+              </div>
+            </div>
+            <div className="flex items-center gap-3">
+              <p className="max-w-md text-xs text-amber-900">
+                <b>Quy định 5 phút:</b> Sau <b>5 phút</b> kể từ giờ đặt mà bạn chưa bấm <b>Check-in (Đã đến)</b>, hệ thống tự động hủy lượt đặt và mở trống vị trí trở lại.
+              </p>
+              <button type="button" onClick={() => actions.refresh()} className={`${btnSecondary} !py-1.5 !text-xs`}>
+                Làm mới
+              </button>
+            </div>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {spaces.map((s) => {
+              const mine = s.booking?.userId === currentUser.id;
+              const isBooked = s.booking?.status === "BOOKED";
+              const left = s.booking ? (isBooked ? (s.booking.noShowDeadline || 0) - now : s.booking.dueAt - now) : 0;
+              return (
+                <div key={s.id} className={`rounded-2xl border p-4 shadow-sm ${mine ? "border-blue-300 bg-blue-50/50" : "border-slate-200 bg-white"}`}>
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="font-mono text-xs font-bold text-blue-700">{s.code}</span>
+                    <Pill
+                      className={
+                        isBooked
+                          ? "bg-indigo-50 text-indigo-700 ring-indigo-200"
+                          : s.booking
+                            ? "bg-amber-50 text-amber-700 ring-amber-200"
+                            : "bg-emerald-50 text-emerald-700 ring-emerald-200"
+                      }
+                    >
+                      {mine ? (isBooked ? "Đã đặt trước" : "Bạn đang dùng") : isBooked ? "Đã có người đặt" : s.booking ? "Đang sử dụng" : "Còn trống"}
+                    </Pill>
+                  </div>
+                  <p className="font-bold text-slate-900">{s.name}</p>
+                  <p className="text-xs text-slate-500">
+                    {s.location} · {s.capacity} chỗ
+                  </p>
+                  {mine ? (
+                    <div className="mt-3 space-y-2">
+                      {isBooked ? (
+                        <>
+                          <p className="text-xs text-slate-600">
+                            Giờ đặt: <b>{formatDateTime(s.booking.scheduledAt)}</b>
+                          </p>
+                          <p className={`font-mono text-xs font-extrabold ${left <= 0 ? "text-rose-600" : "text-indigo-700"}`}>
+                            {left > 0 ? `Hạn Check-in (5p): ${formatCountdown(left)}` : "Đã quá 5 phút — bấm Làm mới"}
+                          </p>
+                          <div className="flex gap-2">
+                            <button onClick={() => run(actions.checkinSpace(s.booking.id))} className={`${btnPrimary} flex-1 !py-1.5 !text-xs`}>
+                              Check-in
+                            </button>
+                            <button onClick={() => run(actions.checkoutSpace(s.booking.id))} className={`${btnSecondary} flex-1 !py-1.5 !text-xs`}>
+                              Hủy đặt
+                            </button>
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <p className="font-mono text-sm font-extrabold text-blue-700">Còn lại: {formatCountdown(left)}</p>
+                          <button onClick={() => run(actions.checkoutSpace(s.booking.id))} className={`${btnSecondary} w-full !py-1.5 !text-xs`}>
+                            Trả chỗ
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  ) : (
+                    <button
+                      disabled={!!s.booking}
+                      onClick={() =>
+                        run(
+                          actions.bookSpace(s.id, {
+                            minutes: s.kind === "PC" ? Math.min(spaceMinutes, 90) : spaceMinutes,
+                            scheduledAt: spaceTime ? new Date(spaceTime).toISOString() : undefined,
+                          }),
+                        )
+                      }
+                      className={`${btnPrimary} mt-3 w-full !py-1.5 !text-xs`}
+                    >
+                      {s.booking ? (isBooked ? "Đã có người đặt" : "Đang sử dụng") : `Đặt lịch (${s.kind === "PC" ? Math.min(spaceMinutes, 90) : spaceMinutes}p)`}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 

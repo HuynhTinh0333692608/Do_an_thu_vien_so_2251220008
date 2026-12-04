@@ -297,16 +297,17 @@ class SpaceResource(Base):
 
 
 class SpaceBooking(Base):
-    """Lượt sử dụng máy tính / phòng học nhóm / tủ gửi đồ."""
+    """Lượt đặt lịch / sử dụng máy tính, phòng học nhóm, tủ gửi đồ (tự hủy sau 5 phút nếu không Check-in)."""
     __tablename__ = "space_bookings"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     resource_id: Mapped[int] = mapped_column(ForeignKey("space_resources.id", ondelete="CASCADE"), index=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    checked_in_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    scheduled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+    checked_in_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=utcnow)
     due_at: Mapped[datetime] = mapped_column(DateTime)
     checked_out_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    status: Mapped[str] = mapped_column(String(20), default="ACTIVE", index=True)
+    status: Mapped[str] = mapped_column(String(20), default="ACTIVE", index=True)  # BOOKED | ACTIVE | COMPLETED | NO_SHOW
     note: Mapped[str] = mapped_column(String(200), default="")
 
     resource: Mapped["SpaceResource"] = relationship()

@@ -378,12 +378,21 @@ function SpacesTab() {
               {s.booking ? (
                 <div className="mt-3 space-y-2">
                   <p className="text-xs text-slate-700">
-                    Đang dùng: <b>{s.booking.userName}</b> ({s.booking.userCode})
+                    {s.booking.status === "BOOKED" ? "Đã đặt trước:" : "Đang dùng:"} <b>{s.booking.userName}</b> ({s.booking.userCode})
                   </p>
-                  <p className={`font-mono text-sm font-extrabold ${left <= 0 ? "text-rose-600" : "text-amber-700"}`}>{formatCountdown(left)}</p>
-                  <button onClick={() => run(actions.checkoutSpace(s.booking.id))} className={`${btnSecondary} w-full !py-1.5 !text-xs`}>
-                    Trả chỗ (Check-out)
-                  </button>
+                  <p className={`font-mono text-sm font-extrabold ${left <= 0 ? "text-rose-600" : "text-amber-700"}`}>
+                    {s.booking.status === "BOOKED" ? "Chờ Check-in (hủy sau 5p)" : formatCountdown(left)}
+                  </p>
+                  <div className="flex gap-2">
+                    {s.booking.status === "BOOKED" && (
+                      <button onClick={() => run(actions.checkinSpace(s.booking.id))} className={`${btnPrimary} flex-1 !py-1.5 !text-xs`}>
+                        Check-in
+                      </button>
+                    )}
+                    <button onClick={() => run(actions.checkoutSpace(s.booking.id))} className={`${btnSecondary} flex-1 !py-1.5 !text-xs`}>
+                      {s.booking.status === "BOOKED" ? "Hủy đặt" : "Trả chỗ"}
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <button

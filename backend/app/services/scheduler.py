@@ -13,10 +13,18 @@ _thread: threading.Thread | None = None
 def _loop() -> None:
     while not _stop.is_set():
         try:
+            from ..routers.operations import release_expired_space_bookings
+
             with SessionLocal() as db:
                 result = circulation.run_scheduler(db)
-            if result["released"] or result["overdue"]:
-                log.info("Scheduler: giải phóng %s giữ chỗ, đánh dấu %s Overdue", result["released"], result["overdue"])
+                released_spaces = release_expired_space_bookings(db)
+            if result["released"] or result["overdue"] or released_spaces:
+                log.info(
+                    "Scheduler: giải phóng %s giữ chỗ sách, đánh dấu %s Overdue, hủy/trả %s chỗ ngồi/PC",
+                    result["released"],
+                    result["overdue"],
+                    released_spaces,
+                )
         except Exception:  # noqa: BLE001
             log.exception("Scheduler gặp lỗi")
         _stop.wait(config.SCHEDULER_INTERVAL_SECONDS)

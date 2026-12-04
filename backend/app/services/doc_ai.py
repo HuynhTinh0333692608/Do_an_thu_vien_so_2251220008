@@ -7,6 +7,7 @@ from pathlib import Path
 import docx
 import pymupdf as fitz
 
+from . import groq_ai
 from .search import tokenize
 
 
@@ -118,6 +119,9 @@ def chat_with_document(
         }
 
     citations = [{"page": p, "score": round(min(s, 0.99), 2), "excerpt": c} for s, p, c in top]
+    groq_answer = groq_ai.chat_with_document(title, citations, question)
+    if groq_answer:
+        return {"answer": groq_answer, "citations": citations}
     lines = [f'Dựa trên nội dung tài liệu "{title}", các thông tin liên quan nhất gồm:']
     for idx, cit in enumerate(citations, 1):
         lines.append(f"{idx}. [Trang {cit['page']}] {cit['excerpt']}")

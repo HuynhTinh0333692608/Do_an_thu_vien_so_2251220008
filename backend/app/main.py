@@ -44,6 +44,7 @@ _MIGRATIONS = [
     ("books", "cover_blob", "LONGBLOB NULL"),
     ("borrow_records", "renewed_count", "INT NOT NULL DEFAULT 0"),
     ("search_history", "latency_ms", "INT NOT NULL DEFAULT 0"),
+    ("space_bookings", "scheduled_at", "DATETIME NULL"),
 ]
 
 

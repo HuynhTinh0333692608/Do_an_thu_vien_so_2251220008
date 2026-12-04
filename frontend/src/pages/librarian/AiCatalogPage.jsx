@@ -100,7 +100,7 @@ export default function AiCatalogPage() {
       summary: d.summary || "",
       categoryId: d.categoryId || categories[0]?.id || "",
       shelfId: firstShelf,
-      hasPhysical: f.type.startsWith("image/") ? true : shelves.length > 0,
+      hasPhysical: f.type.startsWith("image/"),
       barcode: "",
       copies: 1,
       price: "",
@@ -303,7 +303,7 @@ export default function AiCatalogPage() {
                 <label className={labelCls}>Tóm tắt {confBadge("summary")}</label>
                 <textarea rows={3} value={form.summary} onChange={(e) => set("summary", e.target.value)} className={`${inputCls} ${ring("summary")}`} />
               </div>
-              <div className="grid grid-cols-2 gap-4">
+              <div className={`grid gap-4 ${isDocument ? "grid-cols-1" : "grid-cols-2"}`}>
                 <div>
                   <label className={labelCls}>Chuyên ngành gợi ý {confBadge("category")}</label>
                   <select
@@ -322,25 +322,26 @@ export default function AiCatalogPage() {
                     ))}
                   </select>
                 </div>
-                <div>
-                  <label className={labelCls}>Vị trí kệ gợi ý</label>
-                  <select value={form.shelfId} onChange={(e) => set("shelfId", Number(e.target.value))} className={inputCls}>
-                    {!shelves.length && <option value="">Chưa có kệ (tạo ở Admin)</option>}
-                    {(suggestedShelves.length ? suggestedShelves : shelves).map((s) => (
-                      <option key={s.id} value={s.id}>
-                        Tầng {s.floor} - Kệ {s.code}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                {!isDocument && (
+                  <div>
+                    <label className={labelCls}>Vị trí kệ gợi ý</label>
+                    <select value={form.shelfId} onChange={(e) => set("shelfId", Number(e.target.value))} className={inputCls}>
+                      {!shelves.length && <option value="">Chưa có kệ (tạo ở Admin)</option>}
+                      {(suggestedShelves.length ? suggestedShelves : shelves).map((s) => (
+                        <option key={s.id} value={s.id}>
+                          Tầng {s.floor} - Kệ {s.code}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
 
-              <div className="rounded-2xl bg-slate-50 p-4">
-                <label className="mb-3 flex cursor-pointer items-center gap-2 text-sm font-semibold text-slate-800">
-                  <input type="checkbox" checked={form.hasPhysical} onChange={(e) => set("hasPhysical", e.target.checked)} className="h-4 w-4 accent-blue-700" />
-                  Có bản giấy (nhập kho)
-                </label>
-                {form.hasPhysical && (
+              {!isDocument ? (
+                <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4">
+                  <p className="mb-3 text-sm font-bold text-emerald-900">
+                    Sách giấy truyền thống (có đặt lịch mượn bản giấy — không có bản đọc số)
+                  </p>
                   <div className="grid grid-cols-3 gap-4">
                     <div>
                       <label className={labelCls}>Mã cá biệt (Barcode)</label>
@@ -355,16 +356,17 @@ export default function AiCatalogPage() {
                       <input type="number" min={0} value={form.price} onChange={(e) => set("price", e.target.value)} placeholder="150000" className={inputCls} />
                     </div>
                     {barcodes.length > 0 && (
-                      <p className="col-span-3 text-xs text-slate-500">
+                      <p className="col-span-3 text-xs text-slate-600">
                         Sẽ tạo {barcodes.length} bản: <span className="font-mono">{barcodes.join(", ")}</span>
                       </p>
                     )}
                   </div>
-                )}
-              </div>
-
-              {isDocument ? (
-                <div>
+                </div>
+              ) : (
+                <div className="space-y-3 rounded-2xl border border-indigo-200 bg-indigo-50/50 p-4">
+                  <p className="text-xs font-semibold text-indigo-900">
+                    Tài liệu số (PDF / Word): Không cần nhập số lượng bản giấy và không mở đặt mượn sách giấy — độc giả đọc trực tuyến theo cấp bản quyền bên dưới.
+                  </p>
                   <label className={labelCls}>Cấp độ phân quyền tài liệu số (3 mức)</label>
                   <div className="grid gap-3 sm:grid-cols-3">
                     {[
@@ -376,7 +378,7 @@ export default function AiCatalogPage() {
                         key={o.id}
                         type="button"
                         onClick={() => set("access", o.id)}
-                        className={`rounded-xl border-2 p-3 text-left transition ${form.access === o.id ? "border-blue-600 bg-blue-50" : "border-slate-200 hover:border-slate-300"}`}
+                        className={`rounded-xl border-2 bg-white p-3 text-left transition ${form.access === o.id ? "border-blue-600 bg-blue-50" : "border-slate-200 hover:border-slate-300"}`}
                       >
                         <p className="text-sm font-bold text-slate-900">{o.t}</p>
                         <p className="text-xs text-slate-500">{o.d}</p>
@@ -384,10 +386,6 @@ export default function AiCatalogPage() {
                     ))}
                   </div>
                 </div>
-              ) : (
-                <p className="flex items-center gap-2 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                  <TriangleAlert size={14} /> Ảnh bìa chỉ tạo bản ghi sách giấy (không có tệp tài liệu số).
-                </p>
               )}
             </div>
 
