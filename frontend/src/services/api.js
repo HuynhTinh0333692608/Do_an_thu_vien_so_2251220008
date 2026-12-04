@@ -21,6 +21,13 @@ export const setUnauthorizedHandler = (fn) => {
   onUnauthorized = fn;
 };
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Đánh thức máy chủ Render (tránh lỗi cold-start khi vừa mở trang). */
+export function warmupServer() {
+  fetch(`${BASE}/health`, { method: "GET" }).catch(() => {});
+}
+
 async function request(path, { method = "GET", body, form, blob = false } = {}) {
   const headers = {};
   const token = getToken();
@@ -34,10 +41,25 @@ async function request(path, { method = "GET", body, form, blob = false } = {}) 
   }
 
   let res;
-  try {
-    res = await fetch(BASE + path, { method, headers, body: payload });
-  } catch {
-    throw new ApiError("Không kết nối được máy chủ. Hãy kiểm tra Backend đã được khởi động chưa.", 0);
+  const maxAttempts = 4;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      res = await fetch(BASE + path, { method, headers, body: payload });
+      if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < maxAttempts) {
+        await sleep(attempt * 2500);
+        continue;
+      }
+      break;
+    } catch {
+      if (attempt < maxAttempts) {
+        await sleep(attempt * 2500);
+        continue;
+      }
+      throw new ApiError(
+        "Máy chủ đám mây đang khởi động lại sau thời gian nghỉ (Render Free mất ~30 giây). Vui lòng đợi vài giây rồi bấm lại.",
+        0,
+      );
+    }
   }
 
   if (!res.ok) {

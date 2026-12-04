@@ -28,7 +28,7 @@ def _build_engine():
     return create_engine(
         config.mysql_url(),
         pool_pre_ping=True,
-        pool_recycle=1800,
+        pool_recycle=240,
         connect_args=_mysql_connect_args(),
     )
 

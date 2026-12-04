@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { BookOpen, Eye, EyeOff, GraduationCap, KeyRound, Library, LoaderCircle, Lock, Mail, ShieldCheck, Sparkles, User, UserPlus, LogIn } from "lucide-react";
 import { useAuth } from "../context/authContext";
+import { warmupServer } from "../services/api";
 import { btnPrimary, inputCls, labelCls } from "../utils/styles";
 
 const FEATURES = [
@@ -18,6 +19,11 @@ export default function AuthPage() {
   const [showPw, setShowPw] = useState(false);
   const [f, setF] = useState({ identifier: "", password: "", name: "", email: "", code: "", userType: "student", confirm: "" });
   const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
+
+  // Đánh thức Backend Render ngay khi người dùng mở trang đăng nhập
+  useEffect(() => {
+    warmupServer();
+  }, []);
 
   const switchMode = (m) => {
     setMode(m);

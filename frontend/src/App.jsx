@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { BookCopy, BookMarked, BriefcaseBusiness, ChartColumn, ClipboardCheck, ScanText, ScrollText, Search, Settings, Users } from "lucide-react";
 import Header from "./components/Header";
 import PdfViewerModal from "./components/PdfViewerModal";
@@ -17,6 +17,7 @@ import OperationsPage from "./pages/librarian/OperationsPage";
 import CatalogPage from "./pages/reader/CatalogPage";
 import HomePage from "./pages/reader/HomePage";
 import MyLibraryPage from "./pages/reader/MyLibraryPage";
+import { warmupServer } from "./services/api";
 
 function ReaderPortal() {
   const [page, setPage] = useState("home");
@@ -122,6 +123,13 @@ function Gate() {
 }
 
 export default function App() {
+  // Giữ kết nối ấm với Render Free khi người dùng đang mở trang (ping mỗi 9 phút)
+  useEffect(() => {
+    warmupServer();
+    const id = setInterval(warmupServer, 9 * 60 * 1000);
+    return () => clearInterval(id);
+  }, []);
+
   return (
     <AuthProvider>
       <Gate />
