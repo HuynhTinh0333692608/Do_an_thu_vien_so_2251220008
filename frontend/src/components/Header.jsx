@@ -14,12 +14,15 @@ const NAV = [
 
 /** Thanh điều hướng của Cổng Độc giả (kèm Chuông thông báo tự động). */
 export default function Header({ page, onNavigate }) {
-  const { currentUser, reservations, borrows, notifications, actions, notify } = useLibrary();
+  const { currentUser, reservations, borrows, notifications, holidays, actions, notify } = useLibrary();
   const { logout } = useAuth();
   const [profile, setProfile] = useState(false);
   const [bellOpen, setBellOpen] = useState(false);
   const badge = reservations.filter((r) => r.userId === currentUser.id).length + borrows.filter((b) => b.userId === currentUser.id).length;
   const unread = notifications.filter((n) => !n.isRead).length;
+  const nowDate = new Date();
+  const todayIso = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, "0")}-${String(nowDate.getDate()).padStart(2, "0")}`;
+  const todayHoliday = (holidays || []).find((h) => h.date === todayIso);
 
   return (
     <header className="sticky top-0 z-30 border-b border-red-100 bg-white/95 shadow-sm backdrop-blur">
@@ -113,6 +116,11 @@ export default function Header({ page, onNavigate }) {
         </div>
       </div>
       {profile && <ProfileModal onClose={() => setProfile(false)} notify={notify} />}
+      {todayHoliday && (
+        <div className="border-t border-red-200 bg-gradient-to-r from-red-700 to-rose-600 px-4 py-2 text-center text-xs font-semibold text-white">
+          Thông báo: Hôm nay ({todayHoliday.date.split("-").reverse().join("/")} – {todayHoliday.name}) thư viện đóng cửa nghỉ lễ. Tạm ngưng đặt chỗ trực tiếp (bạn vẫn có thể đọc tài liệu số trực tuyến).
+        </div>
+      )}
     </header>
   );
 }

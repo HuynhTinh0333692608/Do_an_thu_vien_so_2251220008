@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..deps import ensure_active, get_current_user, require_roles
 from ..models import (
-    Book, BookCopy, BookRequest, BorrowRecord, InventoryAudit, Penalty, Reservation, Shelf, SpaceBooking, SpaceResource, User, utcnow,
+    Book, BookCopy, BookRequest, BorrowRecord, Holiday, InventoryAudit, Penalty, Reservation, Shelf, SpaceBooking, SpaceResource, User, utcnow,
 )
 from ..services import circulation, receipts
 from ..services.audit import write_log
@@ -457,6 +457,14 @@ def book_space(resource_id: int, data: SpaceBookIn, db: Session = Depends(get_db
     minutes = min(data.minutes, 90) if res.kind == "PC" else data.minutes
     now = utcnow()
     sched = _parse_iso_utc(data.scheduledAt)
+    # Kiểm tra ngày nghỉ Lễ/Tết theo giờ Việt Nam (UTC+7) — nếu trùng ngày nghỉ lễ → đóng cửa, không cho đặt chỗ!
+    target_vn_date = ((sched or now) + timedelta(hours=7)).date()
+    hol = db.scalar(select(Holiday).where(Holiday.holiday_date == target_vn_date))
+    if hol:
+        raise HTTPException(
+            400,
+            f"Thư viện đóng cửa ngày {target_vn_date.strftime('%d/%m/%Y')} ({hol.name}). Không thể đặt chỗ vào ngày nghỉ lễ!",
+        )
     if sched is not None:
         if sched < now - timedelta(minutes=2):
             raise HTTPException(400, "Thời gian đặt chỗ không được ở trong quá khứ.")

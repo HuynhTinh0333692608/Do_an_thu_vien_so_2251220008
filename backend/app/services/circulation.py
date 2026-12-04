@@ -91,6 +91,10 @@ def _check_reader_eligible(db: Session, reader: User) -> None:
 def reserve(db: Session, user: User, book_id: int, cfg: dict) -> Reservation:
     if user.role != "reader":
         bad("Chỉ độc giả mới có thể đặt giữ chỗ.")
+    today_vn = (utcnow() + timedelta(hours=7)).date()
+    hol = db.scalar(select(Holiday).where(Holiday.holiday_date == today_vn))
+    if hol:
+        bad(f"Hôm nay ({today_vn.strftime('%d/%m/%Y')} – {hol.name}) thư viện đóng cửa nghỉ lễ, tạm ngưng đặt giữ chỗ sách giấy.")
     _check_reader_eligible(db, user)
     book = db.get(Book, book_id)
     if not book or not book.is_visible:

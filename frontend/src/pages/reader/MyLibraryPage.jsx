@@ -54,6 +54,7 @@ export default function MyLibraryPage({ onRead }) {
   };
 
   const unpaid = penalties.filter((p) => !p.paid).reduce((s, p) => s + p.amount, 0);
+  const selectedHoliday = (holidays || []).find((h) => h.date === slot.date) || null;
   const favs = favorites.map((id) => books.find((b) => b.id === id)).filter(Boolean);
   const { limit, days, renewDays } = readerLimits(currentUser, config);
   const mySpaces = spaces.filter((s) => s.booking?.userId === currentUser.id);
@@ -308,14 +309,25 @@ export default function MyLibraryPage({ onRead }) {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/70 px-4 py-2.5 text-xs text-amber-900">
-              <span>
-                <b>Quy định 5 phút:</b> Sau <b>5 phút</b> kể từ giờ đặt (<b>{slot.hour}:{slot.minute}</b>) mà chưa bấm <b>Check-in</b>, hệ thống tự động hủy đặt và mở trống vị trí trở lại.
-              </span>
-              <button type="button" onClick={() => actions.refresh()} className={`${btnSecondary} !py-1 !text-xs`}>
-                Làm mới trạng thái
-              </button>
-            </div>
+            {selectedHoliday ? (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-300 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-800">
+                <span className="flex items-center gap-2">
+                  <TriangleAlert size={16} className="shrink-0 text-rose-600" />
+                  <span>
+                    <b>Thư viện đóng cửa ngày {selectedHoliday.date.split("-").reverse().join("/")} ({selectedHoliday.name})</b> — Không thể đặt chỗ vào ngày nghỉ lễ. Vui lòng chọn ngày khác!
+                  </span>
+                </span>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/70 px-4 py-2.5 text-xs text-amber-900">
+                <span>
+                  <b>Quy định 5 phút:</b> Sau <b>5 phút</b> kể từ giờ đặt (<b>{slot.hour}:{slot.minute}</b>) mà chưa bấm <b>Check-in</b>, hệ thống tự động hủy đặt và mở trống vị trí trở lại.
+                </span>
+                <button type="button" onClick={() => actions.refresh()} className={`${btnSecondary} !py-1 !text-xs`}>
+                  Làm mới trạng thái
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -373,7 +385,7 @@ export default function MyLibraryPage({ onRead }) {
                     </div>
                   ) : (
                     <button
-                      disabled={!!s.booking}
+                      disabled={!!s.booking || !!selectedHoliday}
                       onClick={() =>
                         run(
                           actions.bookSpace(s.id, {
@@ -384,7 +396,13 @@ export default function MyLibraryPage({ onRead }) {
                       }
                       className={`${btnPrimary} mt-3 w-full !py-2 !text-xs`}
                     >
-                      {s.booking ? (isBooked ? "Đã có người đặt" : "Đang sử dụng") : `Đặt lúc ${slot.hour}:${slot.minute} (${s.kind === "PC" ? Math.min(spaceMinutes, 90) : spaceMinutes}p)`}
+                      {selectedHoliday
+                        ? "Thư viện đóng cửa (Nghỉ lễ)"
+                        : s.booking
+                          ? isBooked
+                            ? "Đã có người đặt"
+                            : "Đang sử dụng"
+                          : `Đặt lúc ${slot.hour}:${slot.minute} (${s.kind === "PC" ? Math.min(spaceMinutes, 90) : spaceMinutes}p)`}
                     </button>
                   )}
                 </div>
