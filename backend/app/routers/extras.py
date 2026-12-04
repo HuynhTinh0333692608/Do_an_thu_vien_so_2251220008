@@ -13,6 +13,7 @@ from ..database import get_db
 from ..deps import ensure_active, get_current_user, require_roles
 from ..models import Book, BookReview, BorrowRecord, Notification, Penalty, ReadingProgress, User, Waitlist, utcnow
 from ..services import circulation, doc_ai, receipts
+from .digital import ensure_local_doc
 from ..services.serializers import ms
 from ..services.settings_service import get_settings
 
@@ -31,7 +32,7 @@ def chat_pdf(book_id: int, data: ChatIn, db: Session = Depends(get_db), user: Us
     b = db.get(Book, book_id)
     if not b or (not b.is_visible and user.role == "reader"):
         raise HTTPException(404, "Không tìm thấy tài liệu.")
-    path = config.DOCUMENTS_DIR / b.file_path if b.file_path else None
+    path = ensure_local_doc(b)
     ext = (b.file_path or "").lower().rsplit(".", 1)[-1] if b.file_path else ""
     cfg = get_settings(db)
     limit_pages = cfg["restrictedPreviewPages"] if (b.access_level == "restricted" and user.role == "reader") else None
@@ -43,7 +44,7 @@ def quick_summary(book_id: int, db: Session = Depends(get_db), user: User = Depe
     b = db.get(Book, book_id)
     if not b or (not b.is_visible and user.role == "reader"):
         raise HTTPException(404, "Không tìm thấy tài liệu.")
-    path = config.DOCUMENTS_DIR / b.file_path if b.file_path else None
+    path = ensure_local_doc(b)
     ext = (b.file_path or "").lower().rsplit(".", 1)[-1] if b.file_path else ""
     return doc_ai.quick_summary(path, ext, b.title, b.summary, b.content_text)
 

@@ -183,22 +183,36 @@ def _ascii(s: str) -> str:
     return "".join(c if ord(c) < 128 else "?" for c in s)
 
 
-def _get_doc(db: Session, book_id: int, user: User) -> Book:
+def ensure_local_doc(b: Book) -> Path | None:
+    """Đảm bảo tệp tài liệu có trên ổ đĩa (tự khôi phục từ MySQL file_blob nếu Render vừa khởi động lại)."""
+    if not b.file_path:
+        return None
+    path = config.DOCUMENTS_DIR / b.file_path
+    if path.exists():
+        return path
+    if b.file_blob:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b.file_blob)
+        return path
+    return None
+
+
+def _get_doc(db: Session, book_id: int, user: User) -> tuple[Book, Path]:
     ensure_active(user)
     _check_rate_limit(user.id)
     b = db.get(Book, book_id)
     if not b or not b.file_path or (not b.is_visible and user.role == "reader"):
         raise HTTPException(404, "Tài liệu số không tồn tại.")
-    if not (config.DOCUMENTS_DIR / b.file_path).exists():
-        raise HTTPException(404, "Tệp tài liệu không còn trên máy chủ.")
-    return b
+    path = ensure_local_doc(b)
+    if not path:
+        raise HTTPException(404, "Tệp tài liệu không còn trên máy chủ. Thủ thư vui lòng tải lại tệp này.")
+    return b, path
 
 
 @router.get("/{book_id}/stream")
 def stream(book_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Streaming PDF (hỗ trợ PDF, Word .docx có cả ảnh nhúng và tệp ảnh) kèm Dynamic Watermark theo 3 cấp độ."""
-    b = _get_doc(db, book_id, user)
-    path = config.DOCUMENTS_DIR / b.file_path
+    b, path = _get_doc(db, book_id, user)
     ext = b.file_path.lower().rsplit(".", 1)[-1]
     cfg = get_settings(db)
     limit_pages = cfg["restrictedPreviewPages"] if (b.access_level == "restricted" and user.role == "reader") else None
@@ -226,10 +240,9 @@ def stream(book_id: int, db: Session = Depends(get_db), user: User = Depends(get
 
 @router.get("/{book_id}/download")
 def download(book_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    b = _get_doc(db, book_id, user)
+    b, path = _get_doc(db, book_id, user)
     if b.access_level != "public":
         raise HTTPException(403, "Tài liệu này không cho phép tải xuống (chỉ xem trực tuyến có Watermark).")
-    path = config.DOCUMENTS_DIR / b.file_path
     name = b.file_name or b.file_path
     if b.file_path.lower().endswith(".pdf"):
         data = _apply_watermark(fitz.open(path), _ascii(f"{user.code} - {user.email}"))

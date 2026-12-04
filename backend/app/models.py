@@ -1,12 +1,13 @@
 from datetime import date, datetime, timezone
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.dialects import mysql
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .database import Base
 
 LongText = Text().with_variant(mysql.LONGTEXT(), "mysql")
+LongBlob = LargeBinary().with_variant(mysql.LONGBLOB(), "mysql")
 
 
 def utcnow() -> datetime:
@@ -64,7 +65,9 @@ class Book(Base):
     is_visible: Mapped[bool] = mapped_column(Boolean, default=True)
     file_path: Mapped[str | None] = mapped_column(String(300), nullable=True)
     file_name: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    file_blob: Mapped[bytes | None] = mapped_column(LongBlob, nullable=True)
     cover_path: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    cover_blob: Mapped[bytes | None] = mapped_column(LongBlob, nullable=True)
     content_text: Mapped[str] = mapped_column(LongText, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)

@@ -1,11 +1,10 @@
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse, JSONResponse, Response
 from sqlalchemy import inspect, select, text
 
 from . import config, models
@@ -37,6 +36,8 @@ _MIGRATIONS = [
     ("categories", "parent_id", "INT NULL"),
     ("shelves", "aisle", "VARCHAR(30) NOT NULL DEFAULT ''"),
     ("books", "is_visible", "BOOLEAN NOT NULL DEFAULT 1"),
+    ("books", "file_blob", "LONGBLOB NULL"),
+    ("books", "cover_blob", "LONGBLOB NULL"),
     ("borrow_records", "renewed_count", "INT NOT NULL DEFAULT 0"),
     ("search_history", "latency_ms", "INT NOT NULL DEFAULT 0"),
 ]
@@ -116,7 +117,21 @@ async def validation_handler(_: Request, exc: RequestValidationError):
 api = "/api"
 for r in (auth.router, books.router, circulation.router, digital.router, admin.router, extras.router, operations.router):
     app.include_router(r, prefix=api)
-app.mount(f"{api}/files/covers", StaticFiles(directory=config.COVERS_DIR), name="covers")
+
+
+@app.get(f"{api}/files/covers/{{filename}}")
+def serve_cover(filename: str):
+    path = config.COVERS_DIR / filename
+    if path.exists():
+        return FileResponse(path)
+    with SessionLocal() as db:
+        b = db.scalar(select(models.Book).where(models.Book.cover_path == filename))
+        if b and b.cover_blob:
+            path.write_bytes(b.cover_blob)
+            ext = filename.lower().rsplit(".", 1)[-1]
+            mime = {"png": "image/png", "webp": "image/webp", "gif": "image/gif"}.get(ext, "image/jpeg")
+            return Response(content=b.cover_blob, media_type=mime)
+    raise HTTPException(404, "Không tìm thấy ảnh bìa.")
 
 
 @app.get(f"{api}/health")

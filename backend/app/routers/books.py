@@ -252,6 +252,7 @@ async def publish_book(
         raise HTTPException(400, "Chuyên ngành không hợp lệ.")
 
     file_path = file_name = cover_path = None
+    file_blob = cover_blob = None
     text = ""
     saved: list[Path] = []
     try:
@@ -262,7 +263,9 @@ async def publish_book(
             file_path = f"{uuid.uuid4().hex}{ext}"
             dest = config.DOCUMENTS_DIR / file_path
             saved.append(dest)
-            await _save_upload(file, dest)
+            size = await _save_upload(file, dest)
+            if size <= 30 * 1024 * 1024:
+                file_blob = dest.read_bytes()
             file_name = Path(file.filename).name
             try:
                 text, _ = ai_extract.extract_text(dest, ext, [])
@@ -275,7 +278,9 @@ async def publish_book(
             cover_path = f"{uuid.uuid4().hex}{cext}"
             cdest = config.COVERS_DIR / cover_path
             saved.append(cdest)
-            await _save_upload(cover, cdest)
+            csize = await _save_upload(cover, cdest)
+            if csize <= 10 * 1024 * 1024:
+                cover_blob = cdest.read_bytes()
         book = Book(
             title=title[:300],
             author=author.strip()[:250],
@@ -288,7 +293,9 @@ async def publish_book(
             is_visible=True,
             file_path=file_path,
             file_name=file_name,
+            file_blob=file_blob,
             cover_path=cover_path,
+            cover_blob=cover_blob,
             content_text=text[:200000],
         )
         book.copies = [BookCopy(barcode=c, status="AVAILABLE") for c in codes]
