@@ -210,7 +210,7 @@ async def analyze(
                 groq_data = groq_ai.analyze_book_cover_image(path, cat_names)
                 if groq_data:
                     text = (groq_data.get("raw_text") or groq_data.get("title") or "").strip()
-                    notes.append("Đã nhận dạng ảnh bìa và phân tích nội dung bằng Groq Vision AI (Llama 4).")
+                    notes.append("Đã nhận dạng ảnh bìa và phân tích nội dung bằng Groq Vision AI (Qwen 3.8).")
             if not groq_data:
                 try:
                     text, info = ai_extract.extract_text(path, ext, notes)
@@ -219,7 +219,7 @@ async def analyze(
                 if ext in DOC_EXT and text and config.GROQ_API_KEY:
                     groq_data = groq_ai.analyze_document_text(text, file.filename or "", cat_names)
                     if groq_data:
-                        notes.append("Đã phân tích & tóm tắt nội dung tệp bằng Groq AI (Llama 3.3 70B).")
+                        notes.append("Đã phân tích & tóm tắt nội dung tệp bằng Groq AI.")
 
     result = ai_extract.infer_metadata(text, info, file.filename or "", categories, shelves, cfg["confidenceThreshold"])
 
