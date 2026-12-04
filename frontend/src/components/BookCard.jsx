@@ -22,35 +22,42 @@ export default function BookCard({ book, score, snippet, reason, onRead }) {
   const acc = book.access ? ACCESS_META[book.access] || ACCESS_META.internal : null;
 
   return (
-    <article className="animate-fade-up group flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg">
-      <div className="relative flex h-40 items-center justify-center overflow-hidden">
+    <article className="animate-fade-up group flex flex-col overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-sm transition duration-200 hover:-translate-y-1 hover:border-red-200 hover:shadow-xl hover:shadow-red-950/5">
+      <div className="relative flex h-48 items-center justify-center overflow-hidden bg-slate-100">
         {book.coverUrl ? (
-          <img src={assetUrl(book.coverUrl)} alt={book.title} className="h-full w-full object-cover" />
+          <img src={assetUrl(book.coverUrl)} alt={book.title} className="h-full w-full object-cover transition duration-300 group-hover:scale-105" />
         ) : (
           <div
             className="flex h-full w-full items-center justify-center"
-            style={{ background: `linear-gradient(135deg, hsl(${book.hue} 70% 48%), hsl(${(book.hue + 45) % 360} 70% 28%))` }}
+            style={{ background: "linear-gradient(135deg, #7f1d1d, #b91c1c 55%, #e11d48)" }}
           >
-            <BookOpen size={44} className="text-white/80" />
+            <BookOpen size={46} className="text-white/85" />
           </div>
         )}
+        <span
+          className={`absolute bottom-2.5 left-2.5 rounded-full px-2.5 py-0.5 text-[11px] font-bold shadow-sm backdrop-blur-md ${
+            book.hasDigital ? "bg-red-700/90 text-white" : "bg-emerald-700/90 text-white"
+          }`}
+        >
+          {book.hasDigital ? "Tài liệu số" : "Sách giấy"}
+        </span>
         {isReader && (
           <button
             onClick={() => actions.toggleFavorite(book.id)}
-            className="absolute right-2.5 top-2.5 rounded-full bg-white/90 p-2 shadow hover:scale-110"
+            className="absolute right-2.5 top-2.5 rounded-full bg-white/95 p-2 shadow-md transition hover:scale-110"
             title="Yêu thích"
           >
-            <Heart size={16} className={isFav ? "fill-rose-500 text-rose-500" : "text-slate-500"} />
+            <Heart size={16} className={isFav ? "fill-red-600 text-red-600" : "text-slate-500"} />
           </button>
         )}
         {typeof score === "number" && (
-          <span className="absolute left-2.5 top-2.5 flex items-center gap-1 rounded-full bg-violet-600 px-2.5 py-1 text-xs font-bold text-white shadow">
+          <span className="absolute left-2.5 top-2.5 flex items-center gap-1 rounded-full bg-red-700 px-2.5 py-1 text-xs font-bold text-white shadow">
             <Sparkles size={12} /> Tương đồng {Math.round(score * 100)}%
           </span>
         )}
         {reason && typeof score !== "number" && (
-          <span className="absolute left-2.5 top-2.5 flex items-center gap-1 rounded-full bg-blue-700/90 px-2.5 py-1 text-[11px] font-semibold text-white shadow">
-            <Sparkles size={11} /> {reason}
+          <span className="absolute left-2.5 top-2.5 flex items-center gap-1 rounded-full bg-slate-900/85 px-2.5 py-1 text-[11px] font-semibold text-white shadow">
+            <Sparkles size={11} className="text-amber-300" /> {reason}
           </span>
         )}
       </div>

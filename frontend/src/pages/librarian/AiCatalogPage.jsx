@@ -21,7 +21,17 @@ export default function AiCatalogPage() {
   const [form, setForm] = useState(null);
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState("");
+  const [manualCover, setManualCover] = useState(null);
+  const [manualCoverUrl, setManualCoverUrl] = useState(null);
   const inputRef = useRef(null);
+  const manualCoverRef = useRef(null);
+
+  const pickManualCover = (f) => {
+    if (!f) return;
+    if (manualCoverUrl) URL.revokeObjectURL(manualCoverUrl);
+    setManualCover(f);
+    setManualCoverUrl(URL.createObjectURL(f));
+  };
 
   const isImage = !!file?.type?.startsWith("image/");
   const isDocument = !!file && !isImage;
@@ -111,9 +121,12 @@ export default function AiCatalogPage() {
 
   const reset = () => {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
+    if (manualCoverUrl) URL.revokeObjectURL(manualCoverUrl);
     setStage("idle");
     setFile(null);
     setPreviewUrl(null);
+    setManualCover(null);
+    setManualCoverUrl(null);
     setAi(null);
     setForm(null);
   };
@@ -158,6 +171,8 @@ export default function AiCatalogPage() {
       fd.append("file", file);
     } else if (isImage) {
       fd.append("cover", file);
+    } else if (manualCover) {
+      fd.append("cover", manualCover);
     }
 
     setSaving(true);
@@ -189,10 +204,10 @@ export default function AiCatalogPage() {
               start(e.dataTransfer.files?.[0]);
             }}
             onClick={() => inputRef.current?.click()}
-            className={`flex cursor-pointer flex-col items-center justify-center rounded-3xl border-2 border-dashed px-6 py-20 text-center transition ${drag ? "border-blue-500 bg-blue-50" : "border-slate-300 bg-white hover:border-blue-400 hover:bg-blue-50/40"}`}
+            className={`flex cursor-pointer flex-col items-center justify-center rounded-3xl border-2 border-dashed px-6 py-20 text-center transition ${drag ? "border-red-500 bg-red-50" : "border-red-200 bg-white hover:border-red-400 hover:bg-red-50/40"}`}
           >
             <input ref={inputRef} type="file" hidden accept=".pdf,.doc,.docx,image/*" onChange={(e) => start(e.target.files?.[0])} />
-            <span className="mb-4 rounded-2xl bg-blue-50 p-4 text-blue-700">
+            <span className="mb-4 rounded-2xl bg-red-50 p-4 text-red-700 ring-1 ring-red-100">
               <FileUp size={36} />
             </span>
             <p className="text-lg font-bold text-slate-900">Kéo thả tệp vào đây hoặc bấm để chọn</p>
@@ -243,10 +258,46 @@ export default function AiCatalogPage() {
               </div>
               <div className="flex min-h-96 items-center justify-center bg-slate-100">
                 {!file ? (
-                  <div className="max-w-sm p-8 text-center text-sm text-slate-500">
-                    <FileText size={44} className="mx-auto mb-3 text-slate-400" />
-                    <p className="font-semibold text-slate-700">Nhập sách giấy truyền thống</p>
-                    <p className="mt-1 text-xs">Điền thông tin sách, chọn vị trí kệ và nhập Mã cá biệt (Barcode) ở cột bên phải để xuất bản lên kho.</p>
+                  <div className="flex w-full flex-col items-center justify-center p-8 text-center">
+                    <input
+                      ref={manualCoverRef}
+                      type="file"
+                      hidden
+                      accept="image/*"
+                      onChange={(e) => pickManualCover(e.target.files?.[0])}
+                    />
+                    {manualCoverUrl ? (
+                      <div className="space-y-4">
+                        <img src={manualCoverUrl} alt="Ảnh bìa thủ công" className="mx-auto max-h-80 rounded-xl object-contain shadow-md" />
+                        <div className="flex justify-center gap-2">
+                          <button type="button" onClick={() => manualCoverRef.current?.click()} className={`${btnSecondary} !py-1.5 !text-xs`}>
+                            <ImageIcon size={14} /> Đổi ảnh bìa
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              URL.revokeObjectURL(manualCoverUrl);
+                              setManualCover(null);
+                              setManualCoverUrl(null);
+                            }}
+                            className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                          >
+                            Xóa ảnh
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div
+                        onClick={() => manualCoverRef.current?.click()}
+                        className="flex w-full max-w-sm cursor-pointer flex-col items-center rounded-2xl border-2 border-dashed border-red-200 bg-white p-8 transition hover:border-red-400 hover:bg-red-50/40"
+                      >
+                        <span className="mb-3 rounded-2xl bg-red-50 p-3.5 text-red-700">
+                          <ImageIcon size={28} />
+                        </span>
+                        <p className="text-sm font-bold text-slate-800">Tải ảnh bìa cuốn sách (tùy chọn)</p>
+                        <p className="mt-1 text-xs text-slate-500">Bấm để chọn ảnh bìa JPG/PNG giúp độc giả dễ nhận diện sách giấy trên kệ</p>
+                      </div>
+                    )}
                   </div>
                 ) : isImage ? (
                   <img src={previewUrl} alt="Ảnh bìa" className="max-h-[28rem] object-contain" />

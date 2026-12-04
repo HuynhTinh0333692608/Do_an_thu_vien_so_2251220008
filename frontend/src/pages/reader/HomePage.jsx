@@ -115,7 +115,7 @@ export default function HomePage({ onOpenCatalog, onRead }) {
 
       <div className="mx-auto max-w-7xl px-4 py-10">
         {loading && (
-          <div className="mb-8 rounded-2xl border border-violet-200 bg-violet-50 p-5 text-sm text-violet-800">
+          <div className="mb-8 rounded-2xl border border-red-200 bg-red-50 p-5 text-sm text-red-800">
             <p className="flex items-center gap-2 font-semibold">
               <Cpu size={16} /> Đang tìm kiếm…
             </p>
@@ -124,14 +124,14 @@ export default function HomePage({ onOpenCatalog, onRead }) {
 
         {result && !loading ? (
           <section className="mb-12">
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-lg font-bold text-slate-900">
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-xl font-extrabold tracking-tight text-slate-900">
                 {shown.length} kết quả cho “{result.q}”
               </h2>
               <p className="flex items-center gap-2 text-xs text-slate-500">
                 {result.mode === "semantic" ? (
                   <>
-                    <Sparkles size={13} className="text-violet-600" /> Tìm kiếm ngữ nghĩa · Cosine ≥ {config.semanticMinScore} ·{" "}
+                    <Sparkles size={13} className="text-red-600" /> Tìm kiếm ngữ nghĩa · Cosine ≥ {config.semanticMinScore} ·{" "}
                   </>
                 ) : (
                   <>
@@ -142,7 +142,7 @@ export default function HomePage({ onOpenCatalog, onRead }) {
               </p>
             </div>
             {shown.length ? (
-              <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                 {shown.map((it) => (
                   <BookCard key={it.bookId} book={it.book} score={it.score} snippet={it.snippet} onRead={onRead} />
                 ))}
@@ -160,11 +160,11 @@ export default function HomePage({ onOpenCatalog, onRead }) {
             <>
               {recBooks.length > 0 && (
                 <section className="mb-12">
-                  <div className="mb-4 flex items-center gap-2">
-                    <Sparkles size={18} className="text-violet-600" />
-                    <h2 className="text-lg font-bold text-slate-900">Gợi ý học liệu dành cho bạn</h2>
+                  <div className="mb-5 flex items-center gap-2">
+                    <Sparkles size={18} className="text-red-600" />
+                    <h2 className="text-xl font-extrabold tracking-tight text-slate-900">Gợi ý học liệu dành cho bạn</h2>
                   </div>
-                  <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                  <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                     {recBooks.map((r) => (
                       <BookCard key={r.bookId} book={r.book} reason={r.reason} onRead={onRead} />
                     ))}
@@ -174,16 +174,18 @@ export default function HomePage({ onOpenCatalog, onRead }) {
 
               {categories.length > 0 && onOpenCatalog && (
                 <section className="mb-12">
-                  <h2 className="mb-4 text-lg font-bold text-slate-900">Khám phá theo chuyên ngành</h2>
-                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                  <h2 className="mb-5 text-xl font-extrabold tracking-tight text-slate-900">Khám phá theo chuyên ngành</h2>
+                  <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
                     {categories.map((c) => (
                       <button
                         key={c.id}
                         onClick={() => onOpenCatalog(c.id)}
-                        className={`rounded-2xl p-4 text-left text-sm font-bold ring-1 ring-inset transition hover:-translate-y-0.5 hover:shadow-md ${categoryTone(c.id)}`}
+                        className="group rounded-2xl border border-red-100/80 bg-white p-4 text-left shadow-sm transition hover:-translate-y-1 hover:border-red-300 hover:shadow-md"
                       >
-                        {c.name}
-                        <span className="mt-1 block text-xs font-medium opacity-70">{books.filter((b) => b.categoryId === c.id).length} tài liệu</span>
+                        <span className={`inline-block rounded-lg px-2.5 py-1 text-xs font-bold ring-1 ring-inset ${categoryTone(c.id)}`}>
+                          {books.filter((b) => b.categoryId === c.id).length} tài liệu
+                        </span>
+                        <p className="mt-3 text-sm font-extrabold text-slate-900 group-hover:text-red-700">{c.name}</p>
                       </button>
                     ))}
                   </div>
@@ -191,16 +193,16 @@ export default function HomePage({ onOpenCatalog, onRead }) {
               )}
 
               <section>
-                <div className="mb-4 flex items-center justify-between">
-                  <h2 className="text-lg font-bold text-slate-900">Mới cập nhật</h2>
+                <div className="mb-5 flex items-center justify-between">
+                  <h2 className="text-xl font-extrabold tracking-tight text-slate-900">Mới cập nhật</h2>
                   {onOpenCatalog && (
-                    <button onClick={() => onOpenCatalog(null)} className="text-sm font-semibold text-blue-700 hover:underline">
+                    <button onClick={() => onOpenCatalog(null)} className="text-sm font-bold text-red-700 hover:text-red-800 hover:underline">
                       Xem tất cả →
                     </button>
                   )}
                 </div>
                 {featured.length ? (
-                  <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                  <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                     {featured.map((b) => (
                       <BookCard key={b.id} book={b} onRead={onRead} />
                     ))}
