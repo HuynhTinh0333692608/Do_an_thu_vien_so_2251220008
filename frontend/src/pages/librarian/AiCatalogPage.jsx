@@ -168,6 +168,7 @@ export default function AiCatalogPage() {
     }
     if (isDocument) {
       fd.append("access_level", form.access);
+      if (form.access === "restricted") fd.append("digital_price", String(Number(form.digitalPrice) || 20000));
       fd.append("file", file);
     } else if (isImage) {
       fd.append("cover", file);
@@ -187,7 +188,7 @@ export default function AiCatalogPage() {
   const suggestedShelves = shelves.filter((s) => s.categoryId === Number(form?.categoryId));
 
   return (
-    <div className="p-8">
+    <div className="p-4 sm:p-8">
       <PageHeader title="Biên mục AI" subtitle="Tải PDF, Word (.docx) hoặc ảnh bìa/mục lục — hệ thống tự trích xuất metadata để đối chiếu và xuất bản." />
 
       {stage === "idle" && (
@@ -356,7 +357,22 @@ export default function AiCatalogPage() {
                 </div>
               </div>
               <div>
-                <label className={labelCls}>Tóm tắt {confBadge("summary")}</label>
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                  <label className={`${labelCls} !mb-0`}>Tóm tắt {confBadge("summary")}</label>
+                  {ai?.summarySourceLabel && (
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                        ai.summarySource === "google_books" || ai.summarySource === "open_library"
+                          ? "bg-emerald-100 text-emerald-800"
+                          : ai.summarySource === "ai_inferred"
+                            ? "bg-amber-100 text-amber-800"
+                            : "bg-indigo-100 text-indigo-800"
+                      }`}
+                    >
+                      Nguồn: {ai.summarySourceLabel}
+                    </span>
+                  )}
+                </div>
                 <textarea rows={3} value={form.summary} onChange={(e) => set("summary", e.target.value)} className={`${inputCls} ${ring("summary")}`} />
               </div>
               <div className={`grid gap-4 ${isDocument ? "grid-cols-1" : "grid-cols-2"}`}>
@@ -427,8 +443,8 @@ export default function AiCatalogPage() {
                   <div className="grid gap-3 sm:grid-cols-3">
                     {[
                       { id: "public", t: "Công khai nội bộ", d: "Đọc toàn văn có Watermark & cho tải" },
-                      { id: "restricted", t: "Hạn chế", d: `Chỉ xem trước ${config.restrictedPreviewPages} trang đầu` },
-                      { id: "internal", t: "Nội bộ tại chỗ", d: "Đọc trực tuyến có Watermark, chặn tải" },
+                      { id: "restricted", t: "Hạn chế (10 trang đầu)", d: "Sinh viên xem 10 trang đầu, có thể mua hoặc dùng lượt thưởng; GV/Thủ thư xem đủ" },
+                      { id: "internal", t: "Lưu hành nội bộ", d: "Đọc toàn văn trực tuyến có Watermark, chặn tải" },
                     ].map((o) => (
                       <button
                         key={o.id}
@@ -441,6 +457,20 @@ export default function AiCatalogPage() {
                       </button>
                     ))}
                   </div>
+                  {form.access === "restricted" && (
+                    <div className="pt-2">
+                      <label className={labelCls}>Giá mở khóa đọc toàn văn cho sinh viên (VNĐ)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        step={5000}
+                        value={form.digitalPrice ?? 20000}
+                        onChange={(e) => set("digitalPrice", e.target.value)}
+                        placeholder="20000"
+                        className={inputCls}
+                      />
+                    </div>
+                  )}
                 </div>
               )}
             </div>

@@ -1,11 +1,12 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
-  Archive, BookMarked, CalendarClock, CalendarPlus, CheckCircle2, Clock, FilePlus2, Heart, History, Laptop, Receipt, Search, Sparkles, Ticket, TriangleAlert,
+  Archive, Award, BookMarked, BookOpen, CalendarClock, CalendarPlus, CheckCircle2, Clock, FilePlus2, FileUp, Heart, History, Laptop, QrCode, Receipt, Search, Sparkles, Ticket, TriangleAlert,
 } from "lucide-react";
 import BookCard from "../../components/BookCard";
 import { EmptyState, PageHeader, Pill, StatCard, Tabs } from "../../components/ui";
 import { useLibrary } from "../../context/libraryContext";
-import { calcPenalty, formatCountdown, formatDate, formatDateTime, formatVND, readerLimits, useNow } from "../../utils/helpers";
+import { api } from "../../services/api";
+import { ACCESS_META, calcPenalty, formatCountdown, formatDate, formatDateTime, formatVND, readerLimits, useNow } from "../../utils/helpers";
 import { btnPrimary, btnSecondary, inputCls, labelCls } from "../../utils/styles";
 
 const REQ_LABELS = {
@@ -29,13 +30,98 @@ const MINUTES = Array.from({ length: 60 }, (_, i) => pad2(i));
 /** Phiếu giữ chỗ, sách đang mượn (gia hạn), lịch sử, đề xuất mua sách, phòng máy 90p, yêu thích, phạt, lịch sử tìm kiếm. */
 export default function MyLibraryPage({ onRead }) {
   const {
-    currentUser, books, reservations, borrows, borrowHistory, penalties, favorites, searchHistory, bookRequests, spaces, myClearance, holidays, config, actions, run,
+    currentUser, books, categories, reservations, borrows, borrowHistory, penalties, favorites, searchHistory, bookRequests, spaces, myClearance, holidays, config, actions, run, notify,
   } = useLibrary();
   const [tab, setTab] = useState("reserve");
   const [reqForm, setReqForm] = useState({ title: "", author: "", year: "", reason: "" });
   const [slot, setSlot] = useState(() => toDateParts(new Date(Date.now() + 60 * 1000)));
   const [spaceMinutes, setSpaceMinutes] = useState(90);
+  const [qrInput, setQrInput] = useState("");
+  const [qrMsg, setQrMsg] = useState(null);
+  const [mySubs, setMySubs] = useState({ approvedUploadsCount: 0, restrictedReadCredits: 0, nextRewardRemaining: 3, items: [] });
+  const [subForm, setSubForm] = useState({
+    title: "",
+    author: currentUser.name || "",
+    year: String(new Date().getFullYear()),
+    categoryId: "",
+    summary: "",
+    access: "internal",
+    digitalPrice: 20000,
+    file: null,
+  });
+  const [submittingDoc, setSubmittingDoc] = useState(false);
   const now = useNow(1000);
+
+  const loadMySubs = useCallback(async () => {
+    try {
+      const r = await api.get("/books/submissions/mine");
+      if (r) setMySubs(r);
+    } catch {
+      /* bỏ qua */
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .get("/books/submissions/mine")
+      .then((r) => !cancelled && r && setMySubs(r))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const doQrCheckin = async (codeOverride) => {
+    const code = (codeOverride || qrInput).trim().toUpperCase();
+    if (!code) return notify("Vui lòng nhập hoặc quét mã bàn (VD: PC-01, ROOM-01).", "error");
+    setQrMsg(null);
+    try {
+      const res = await api.post("/operations/spaces/qr-checkin", { spaceCode: code, minutes: spaceMinutes });
+      setQrMsg({ ok: true, warn: res.mustReturnEarly, text: res.message });
+      notify(res.message, res.mustReturnEarly ? "warning" : "success");
+      setQrInput("");
+      await actions.refresh();
+    } catch (err) {
+      setQrMsg({ ok: false, text: err.message });
+      notify(err.message, "error");
+    }
+  };
+
+  const submitDigitalDoc = async (e) => {
+    e.preventDefault();
+    if (!subForm.title.trim()) return notify("Vui lòng nhập nhan đề tài liệu.", "error");
+    if (!subForm.file) return notify("Vui lòng chọn tệp PDF hoặc Word (.docx).", "error");
+    setSubmittingDoc(true);
+    try {
+      const fd = new FormData();
+      fd.append("title", subForm.title.trim());
+      fd.append("author", subForm.author.trim());
+      if (subForm.year) fd.append("year", subForm.year);
+      fd.append("summary", subForm.summary.trim());
+      if (subForm.categoryId) fd.append("category_id", subForm.categoryId);
+      fd.append("access_level", subForm.access);
+      if (subForm.access === "restricted") fd.append("digital_price", String(Number(subForm.digitalPrice) || 20000));
+      fd.append("file", subForm.file);
+      const res = await api.upload("/books/submissions", fd);
+      notify(res.message, "success");
+      setSubForm({
+        title: "",
+        author: currentUser.name || "",
+        year: String(new Date().getFullYear()),
+        categoryId: "",
+        summary: "",
+        access: "internal",
+        digitalPrice: 20000,
+        file: null,
+      });
+      await loadMySubs();
+    } catch (err) {
+      notify(err.message, "error");
+    } finally {
+      setSubmittingDoc(false);
+    }
+  };
 
   const pickQuickOffset = (offsetMin, tomorrowHour = null) => {
     const d = new Date();
@@ -77,7 +163,8 @@ export default function MyLibraryPage({ onRead }) {
     { id: "reserve", label: "Đang giữ chỗ", icon: Ticket, badge: reservations.length },
     { id: "borrow", label: "Đang mượn", icon: BookMarked, badge: borrows.length },
     { id: "returned", label: "Lịch sử mượn", icon: Archive, badge: borrowHistory.length },
-    { id: "spaces", label: "Phòng máy & Học nhóm", icon: Laptop, badge: mySpaces.length },
+    { id: "spaces", label: "Phòng máy & QR Check-in", icon: Laptop, badge: mySpaces.length },
+    { id: "contribute", label: "Đóng góp tài liệu số", icon: FileUp, badge: mySubs.items.length },
     { id: "requests", label: "Đề xuất mua sách", icon: FilePlus2, badge: bookRequests.length },
     { id: "fav", label: "Yêu thích", icon: Heart, badge: favs.length },
     { id: "penalty", label: "Phiếu phạt", icon: Receipt, badge: penalties.filter((p) => !p.paid).length },
@@ -330,6 +417,39 @@ export default function MyLibraryPage({ onRead }) {
             )}
           </div>
 
+          {/* Check-in nhanh bằng mã QR dán trên bàn */}
+          <div className="rounded-2xl border border-indigo-200 bg-indigo-50/50 p-4 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="rounded-xl bg-indigo-600 p-2 text-white">
+                  <QrCode size={18} />
+                </span>
+                <div>
+                  <p className="text-sm font-extrabold text-slate-900">Quét / Nhập mã QR dán trên bàn để Check-in tại chỗ</p>
+                  <p className="text-xs text-slate-600">
+                    Dùng camera điện thoại quét QR dán trên bàn máy tính, hoặc nhập mã bàn (VD: <b>PC-01</b>). Nếu bàn có lịch đặt sau đó, hệ thống tự thông báo giờ hoàn trả.
+                  </p>
+                </div>
+              </div>
+              <div className="flex w-full gap-2 sm:w-auto">
+                <input
+                  value={qrInput}
+                  onChange={(e) => setQrInput(e.target.value)}
+                  placeholder="Nhập mã bàn (VD: PC-01)"
+                  className={`${inputCls} !w-44 font-mono uppercase`}
+                />
+                <button type="button" onClick={() => doQrCheckin()} className={btnPrimary}>
+                  <QrCode size={15} /> Check-in QR
+                </button>
+              </div>
+            </div>
+            {qrMsg && (
+              <div className={`mt-3 rounded-xl px-3.5 py-2.5 text-xs font-semibold ${qrMsg.ok ? (qrMsg.warn ? "bg-amber-100 text-amber-900" : "bg-emerald-100 text-emerald-900") : "bg-rose-100 text-rose-800"}`}>
+                {qrMsg.text}
+              </div>
+            )}
+          </div>
+
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {spaces.map((s) => {
               const mine = s.booking?.userId === currentUser.id;
@@ -384,26 +504,37 @@ export default function MyLibraryPage({ onRead }) {
                       )}
                     </div>
                   ) : (
-                    <button
-                      disabled={!!s.booking || !!selectedHoliday}
-                      onClick={() =>
-                        run(
-                          actions.bookSpace(s.id, {
-                            minutes: s.kind === "PC" ? Math.min(spaceMinutes, 90) : spaceMinutes,
-                            scheduledAt: slotIso(),
-                          }),
-                        )
-                      }
-                      className={`${btnPrimary} mt-3 w-full !py-2 !text-xs`}
-                    >
-                      {selectedHoliday
-                        ? "Thư viện đóng cửa (Nghỉ lễ)"
-                        : s.booking
-                          ? isBooked
-                            ? "Đã có người đặt"
-                            : "Đang sử dụng"
-                          : `Đặt lúc ${slot.hour}:${slot.minute} (${s.kind === "PC" ? Math.min(spaceMinutes, 90) : spaceMinutes}p)`}
-                    </button>
+                    <div className="mt-3 space-y-2">
+                      <button
+                        disabled={!!s.booking || !!selectedHoliday}
+                        onClick={() =>
+                          run(
+                            actions.bookSpace(s.id, {
+                              minutes: s.kind === "PC" ? Math.min(spaceMinutes, 90) : spaceMinutes,
+                              scheduledAt: slotIso(),
+                            }),
+                          )
+                        }
+                        className={`${btnPrimary} w-full !py-2 !text-xs`}
+                      >
+                        {selectedHoliday
+                          ? "Thư viện đóng cửa (Nghỉ lễ)"
+                          : s.booking
+                            ? isBooked
+                              ? "Đã có người đặt"
+                              : "Đang sử dụng"
+                            : `Đặt lúc ${slot.hour}:${slot.minute} (${s.kind === "PC" ? Math.min(spaceMinutes, 90) : spaceMinutes}p)`}
+                      </button>
+                      {!selectedHoliday && (!s.booking || isBooked) && (
+                        <button
+                          type="button"
+                          onClick={() => doQrCheckin(s.code)}
+                          className={`${btnSecondary} w-full !py-1.5 !text-xs`}
+                        >
+                          <QrCode size={13} /> Check-in tại chỗ (QR {s.code})
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               );
@@ -503,6 +634,137 @@ export default function MyLibraryPage({ onRead }) {
         ) : (
           <EmptyState icon={Receipt} title="Bạn không có phiếu phạt nào" />
         ))}
+
+      {tab === "contribute" && (
+        <div className="space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-amber-200 bg-gradient-to-r from-amber-50 to-red-50 p-5 shadow-sm">
+            <div className="flex items-start gap-3">
+              <span className="rounded-xl bg-amber-500 p-2.5 text-white shadow-sm">
+                <Award size={20} />
+              </span>
+              <div>
+                <p className="text-sm font-extrabold text-slate-900">Đóng góp báo cáo & tài liệu số tham khảo — Nhận 5 lượt đọc tài liệu Hạn chế!</p>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  Mỗi khi sinh viên đăng tài liệu và được Thủ thư phê duyệt đủ <b>3 lần</b>, hệ thống tự động cộng <b>+5 lượt đọc toàn văn tài liệu Hạn chế</b> miễn phí.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2 text-xs font-bold">
+              <span className="rounded-xl bg-white px-3 py-2 text-slate-800 ring-1 ring-slate-200">
+                Đã duyệt: <b className="text-red-700">{mySubs.approvedUploadsCount}</b> bài (còn <b>{mySubs.nextRewardRemaining}</b> bài nhận thưởng)
+              </span>
+              <span className="rounded-xl bg-emerald-600 px-3 py-2 text-white">
+                Lượt đọc Hạn chế miễn phí: {mySubs.restrictedReadCredits}
+              </span>
+            </div>
+          </div>
+
+          <form onSubmit={submitDigitalDoc} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <p className="font-bold text-slate-900">Đăng tải tài liệu số / báo cáo tham khảo (PDF hoặc Word .docx)</p>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className={labelCls}>Nhan đề tài liệu / báo cáo *</label>
+                <input value={subForm.title} onChange={(e) => setSubForm({ ...subForm, title: e.target.value })} placeholder="VD: Báo cáo Đồ án Mạng máy tính..." className={inputCls} />
+              </div>
+              <div>
+                <label className={labelCls}>Tác giả</label>
+                <input value={subForm.author} onChange={(e) => setSubForm({ ...subForm, author: e.target.value })} className={inputCls} />
+              </div>
+              <div>
+                <label className={labelCls}>Chuyên ngành</label>
+                <select value={subForm.categoryId} onChange={(e) => setSubForm({ ...subForm, categoryId: e.target.value })} className={inputCls}>
+                  <option value="">-- Chọn chuyên ngành --</option>
+                  {(categories || []).map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className={labelCls}>Năm thực hiện</label>
+                <input type="number" value={subForm.year} onChange={(e) => setSubForm({ ...subForm, year: e.target.value })} className={inputCls} />
+              </div>
+            </div>
+            <div>
+              <label className={labelCls}>Mô tả / Tóm tắt nội dung</label>
+              <textarea rows={2} value={subForm.summary} onChange={(e) => setSubForm({ ...subForm, summary: e.target.value })} placeholder="Giới thiệu ngắn gọn nội dung báo cáo để sinh viên khác dễ tra cứu..." className={inputCls} />
+            </div>
+            <div>
+              <label className={labelCls}>Chế độ chia sẻ với sinh viên khác</label>
+              <div className="grid gap-3 sm:grid-cols-3">
+                {[
+                  { id: "internal", t: "Lưu hành nội bộ (Chỉ xem, không tải)", d: "Sinh viên khác đọc trực tuyến có Watermark, chặn tải xuống" },
+                  { id: "restricted", t: "Hạn chế (Chỉ xem 10 trang đầu)", d: "Sinh viên khác xem 10 trang đầu (cần mua/lượt thưởng); GV & Thủ thư xem đầy đủ" },
+                  { id: "public", t: "Công khai nội bộ", d: "Cho phép đọc toàn văn và tải xuống có Watermark" },
+                ].map((o) => (
+                  <button
+                    key={o.id}
+                    type="button"
+                    onClick={() => setSubForm({ ...subForm, access: o.id })}
+                    className={`rounded-xl border-2 p-3 text-left transition ${subForm.access === o.id ? "border-red-600 bg-red-50/50" : "border-slate-200 hover:border-slate-300"}`}
+                  >
+                    <p className="text-xs font-bold text-slate-900">{o.t}</p>
+                    <p className="mt-0.5 text-[11px] text-slate-500">{o.d}</p>
+                  </button>
+                ))}
+              </div>
+            </div>
+            {subForm.access === "restricted" && (
+              <div className="max-w-xs">
+                <label className={labelCls}>Giá đề xuất mở khóa đọc toàn văn (VNĐ)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step={5000}
+                  value={subForm.digitalPrice}
+                  onChange={(e) => setSubForm({ ...subForm, digitalPrice: e.target.value })}
+                  className={inputCls}
+                />
+              </div>
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <input
+                type="file"
+                accept=".pdf,.docx"
+                onChange={(e) => setSubForm({ ...subForm, file: e.target.files?.[0] || null })}
+                className="text-xs text-slate-600 file:mr-3 file:rounded-xl file:border-0 file:bg-red-50 file:px-3 file:py-2 file:text-xs file:font-bold file:text-red-700 hover:file:bg-red-100"
+              />
+              <button type="submit" disabled={submittingDoc} className={btnPrimary}>
+                <FileUp size={16} /> {submittingDoc ? "Đang tải lên…" : "Gửi Thủ thư phê duyệt"}
+              </button>
+            </div>
+          </form>
+
+          {mySubs.items.length > 0 && (
+            <div className="space-y-3">
+              <p className="text-sm font-bold text-slate-800">Tài liệu bạn đã đóng góp ({mySubs.items.length})</p>
+              {mySubs.items.map((s) => {
+                const acc = ACCESS_META[s.access] || ACCESS_META.internal;
+                return (
+                  <div key={s.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="font-bold text-slate-900">{s.title}</p>
+                        <Pill className={acc.cls}>{acc.short}</Pill>
+                        <Pill className={s.approvalStatus === "APPROVED" ? "bg-emerald-50 text-emerald-700 ring-emerald-200" : s.approvalStatus === "REJECTED" ? "bg-rose-50 text-rose-700 ring-rose-200" : "bg-amber-50 text-amber-700 ring-amber-200"}>
+                          {s.approvalStatus === "APPROVED" ? "Đã phê duyệt" : s.approvalStatus === "REJECTED" ? "Từ chối" : "Chờ Thủ thư duyệt"}
+                        </Pill>
+                      </div>
+                      <p className="mt-1 text-xs text-slate-500">
+                        {s.fileName} {s.access === "restricted" ? `· Giá mở khóa: ${formatVND(s.digitalPrice || 20000)}` : ""}
+                      </p>
+                    </div>
+                    <button onClick={() => onRead(s)} className={`${btnSecondary} !px-3 !py-1.5 !text-xs`}>
+                      <BookOpen size={14} /> Xem tài liệu
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {tab === "history" &&
         (searchHistory.length ? (

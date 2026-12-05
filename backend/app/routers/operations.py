@@ -4,10 +4,12 @@
 3. Xác nhận hoàn thành nghĩa vụ thư viện / Ra trường (Library Clearance + PDF)
 4. Quản lý Phòng máy tính (90 phút/lượt), Phòng học nhóm & Tủ gửi đồ (Space Management)
 """
+import io
 from datetime import datetime, timedelta
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+import qrcode
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
@@ -373,20 +375,57 @@ class SpaceBookIn(BaseModel):
     note: str = Field(default="", max_length=200)
 
 
+def _fmt_vn_hm(dt: datetime | None) -> str:
+    if not dt:
+        return ""
+    return (dt + timedelta(hours=7)).strftime("%H:%M")
+
+
 @router.get("/spaces")
 def list_spaces(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     release_expired_space_bookings(db)
     resources = db.scalars(select(SpaceResource).order_by(SpaceResource.kind, SpaceResource.code)).all()
-    live_bookings = db.scalars(select(SpaceBooking).where(SpaceBooking.status.in_(("ACTIVE", "BOOKED")))).all()
-    by_res = {b.resource_id: b for b in live_bookings}
+    live_bookings = db.scalars(
+        select(SpaceBooking)
+        .where(SpaceBooking.status.in_(("ACTIVE", "BOOKED")))
+        .order_by(SpaceBooking.scheduled_at.asc(), SpaceBooking.id.asc())
+    ).all()
+    active_by_res: dict[int, SpaceBooking] = {}
+    booked_by_res: dict[int, SpaceBooking] = {}
+    for bk in live_bookings:
+        if bk.status == "ACTIVE" and bk.resource_id not in active_by_res:
+            active_by_res[bk.resource_id] = bk
+        elif bk.status == "BOOKED" and bk.resource_id not in booked_by_res:
+            booked_by_res[bk.resource_id] = bk
+
+    def _bk_dict(b: SpaceBooking | None):
+        if not b:
+            return None
+        sched = b.scheduled_at
+        return {
+            "id": b.id,
+            "status": b.status,
+            "userId": b.user_id,
+            "userName": b.user.full_name,
+            "userCode": b.user.code,
+            "scheduledAt": ms(sched),
+            "noShowDeadline": ms(sched + timedelta(minutes=NO_SHOW_MINUTES)) if (sched and b.status == "BOOKED") else None,
+            "checkedInAt": ms(b.checked_in_at),
+            "dueAt": ms(b.due_at),
+            "note": b.note,
+        }
+
     out = []
     for r in resources:
-        b = by_res.get(r.id)
-        if b:
-            st = "BOOKED" if b.status == "BOOKED" else "IN_USE"
+        active_b = active_by_res.get(r.id)
+        booked_b = booked_by_res.get(r.id)
+        primary = active_b or booked_b
+        if active_b:
+            st = "IN_USE"
+        elif booked_b:
+            st = "BOOKED"
         else:
             st = "MAINTENANCE" if r.status == "MAINTENANCE" else "AVAILABLE"
-        sched = b.scheduled_at if b else None
         out.append(
             {
                 "id": r.id,
@@ -396,25 +435,169 @@ def list_spaces(db: Session = Depends(get_db), user: User = Depends(get_current_
                 "location": r.location,
                 "capacity": r.capacity,
                 "status": st,
-                "booking": (
-                    {
-                        "id": b.id,
-                        "status": b.status,
-                        "userId": b.user_id,
-                        "userName": b.user.full_name,
-                        "userCode": b.user.code,
-                        "scheduledAt": ms(sched),
-                        "noShowDeadline": ms(sched + timedelta(minutes=NO_SHOW_MINUTES)) if (sched and b.status == "BOOKED") else None,
-                        "checkedInAt": ms(b.checked_in_at),
-                        "dueAt": ms(b.due_at),
-                        "note": b.note,
-                    }
-                    if b
-                    else None
-                ),
+                "booking": _bk_dict(primary),
+                "upcomingBooking": _bk_dict(booked_b) if (active_b and booked_b) else None,
             }
         )
     return out
+
+
+class SpaceQrCheckinIn(BaseModel):
+    spaceCode: str = Field(min_length=2, max_length=30)
+    minutes: int = Field(default=90, ge=15, le=240)
+
+
+@router.get("/spaces/{space_code}/qr")
+def space_qr_image(
+    space_code: str,
+    origin: str = Query(default="https://do-an-thu-vien-so-2251220008.vercel.app"),
+    db: Session = Depends(get_db),
+):
+    """Sinh ảnh QR PNG dán trên bàn máy tính / phòng học để bạn đọc quét Check-in tại chỗ."""
+    code = space_code.strip().upper()
+    res = db.scalar(select(SpaceResource).where(func.upper(SpaceResource.code) == code))
+    if not res:
+        raise HTTPException(404, "Không tìm thấy vị trí không gian.")
+    clean_origin = origin.rstrip("/")
+    url = f"{clean_origin}/?qr_space={res.code}"
+    qr = qrcode.QRCode(version=2, box_size=8, border=2)
+    qr.add_data(url)
+    qr.make(fit=True)
+    img = qr.make_image(fill_color="#0f172a", back_color="white")
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return Response(content=buf.getvalue(), media_type="image/png", headers={"Cache-Control": "public, max-age=3600"})
+
+
+@router.post("/spaces/qr-checkin", status_code=201)
+def qr_checkin_space(data: SpaceQrCheckinIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Độc giả quét mã QR dán trên bàn để Check-in tại chỗ (tự kiểm tra lịch đặt trước)."""
+    ensure_active(user)
+    release_expired_space_bookings(db)
+    code = data.spaceCode.strip().upper()
+    res = db.scalar(select(SpaceResource).where(func.upper(SpaceResource.code) == code))
+    if not res:
+        raise HTTPException(404, f'Không tìm thấy vị trí "{code}" trong thư viện.')
+    if res.status == "MAINTENANCE":
+        raise HTTPException(400, f"{res.name} ({res.code}) hiện đang bảo trì.")
+
+    now = utcnow()
+    today_vn = (now + timedelta(hours=7)).date()
+    hol = db.scalar(select(Holiday).where(Holiday.holiday_date == today_vn))
+    if hol:
+        raise HTTPException(
+            400,
+            f"Thư viện đóng cửa ngày {today_vn.strftime('%d/%m/%Y')} ({hol.name}). Không thể check-in hôm nay.",
+        )
+
+    live = db.scalars(
+        select(SpaceBooking)
+        .where(SpaceBooking.resource_id == res.id, SpaceBooking.status.in_(("ACTIVE", "BOOKED")))
+        .order_by(SpaceBooking.scheduled_at.asc(), SpaceBooking.id.asc())
+    ).all()
+
+    # 1. Chính người dùng đang ACTIVE tại vị trí này
+    my_active = next((b for b in live if b.status == "ACTIVE" and b.user_id == user.id), None)
+    if my_active:
+        return {
+            "id": my_active.id,
+            "status": "ACTIVE",
+            "spaceCode": res.code,
+            "spaceName": res.name,
+            "dueAt": ms(my_active.due_at),
+            "mustReturnEarly": False,
+            "message": f"Bạn đã Check-in tại {res.name} ({res.code}) trước đó. Thời gian sử dụng đến {_fmt_vn_hm(my_active.due_at)}.",
+        }
+
+    # 2. Chính người dùng có lịch đặt trước (BOOKED) tại vị trí này -> kích hoạt nhận chỗ
+    my_booked = next((b for b in live if b.status == "BOOKED" and b.user_id == user.id), None)
+    if my_booked:
+        other_active = next((b for b in live if b.status == "ACTIVE" and b.user_id != user.id), None)
+        if other_active:
+            raise HTTPException(
+                400,
+                f"{res.name} ({res.code}) đang có người sử dụng tạm đến {_fmt_vn_hm(other_active.due_at)}. Vui lòng đợi vài phút.",
+            )
+        duration = max(15, int((my_booked.due_at - (my_booked.scheduled_at or now)).total_seconds() // 60)) if my_booked.due_at else 90
+        my_booked.status = "ACTIVE"
+        my_booked.checked_in_at = now
+        my_booked.due_at = now + timedelta(minutes=duration)
+        res.status = "IN_USE"
+        db.commit()
+        return {
+            "id": my_booked.id,
+            "status": "ACTIVE",
+            "spaceCode": res.code,
+            "spaceName": res.name,
+            "dueAt": ms(my_booked.due_at),
+            "mustReturnEarly": False,
+            "message": f"Check-in QR thành công cho lịch đặt trước tại {res.name} ({res.code}). Hạn sử dụng đến {_fmt_vn_hm(my_booked.due_at)}.",
+        }
+
+    # 3. Người khác đang sử dụng (ACTIVE) tại vị trí này
+    other_active = next((b for b in live if b.status == "ACTIVE" and b.user_id != user.id), None)
+    if other_active:
+        hm = _fmt_vn_hm(other_active.due_at)
+        raise HTTPException(
+            400,
+            f"Vị trí {res.code} hiện đang có bạn đọc khác sử dụng. Vui lòng quay lại sau {hm}.",
+        )
+
+    # Kiểm tra quy định mỗi độc giả tối đa 01 máy tính cùng lúc
+    if res.kind == "PC":
+        existing_pc = db.scalar(
+            select(SpaceBooking.id)
+            .join(SpaceResource, SpaceResource.id == SpaceBooking.resource_id)
+            .where(SpaceBooking.user_id == user.id, SpaceBooking.status.in_(("ACTIVE", "BOOKED")), SpaceResource.kind == "PC")
+            .limit(1)
+        )
+        if existing_pc:
+            raise HTTPException(400, "Bạn đang có 01 lượt đặt/sử dụng máy tính khác. Vui lòng trả chỗ cũ trước khi check-in máy mới.")
+
+    minutes = min(data.minutes, 90) if res.kind == "PC" else data.minutes
+    due_at = now + timedelta(minutes=minutes)
+    must_return_early = False
+    msg_extra = ""
+
+    # 4. Kiểm tra lịch đặt trước (BOOKED) của người khác trên vị trí này
+    other_booked = next((b for b in live if b.status == "BOOKED" and b.user_id != user.id and b.scheduled_at), None)
+    if other_booked and other_booked.scheduled_at:
+        gap_min = (other_booked.scheduled_at - now).total_seconds() / 60.0
+        sched_hm = _fmt_vn_hm(other_booked.scheduled_at)
+        end_hm = _fmt_vn_hm(other_booked.due_at)
+        if gap_min < 20:
+            raise HTTPException(
+                400,
+                f"Vị trí {res.code} đã được đặt chỗ trước vào lúc {sched_hm} (quá gần giờ hẹn). Vui lòng quay lại sau {end_hm} khi người đặt trước hết thời gian sử dụng.",
+            )
+        # Chưa tới giờ hẹn (còn >= 20 phút) -> vẫn cho sử dụng tạm và báo rõ giờ hoàn trả!
+        cutoff = other_booked.scheduled_at - timedelta(minutes=5)
+        if cutoff < due_at:
+            due_at = cutoff
+            must_return_early = True
+            msg_extra = f" Lưu ý: vị trí này đã được đặt trước lúc {sched_hm}, bạn vui lòng hoàn trả chỗ trước {_fmt_vn_hm(due_at)}!"
+
+    b = SpaceBooking(
+        resource_id=res.id,
+        user_id=user.id,
+        scheduled_at=now,
+        checked_in_at=now,
+        due_at=due_at,
+        status="ACTIVE",
+        note=f"Check-in QR tại chỗ{(' (hoàn trả trước ' + _fmt_vn_hm(due_at) + ')') if must_return_early else ''}",
+    )
+    res.status = "IN_USE"
+    db.add(b)
+    db.commit()
+    return {
+        "id": b.id,
+        "status": "ACTIVE",
+        "spaceCode": res.code,
+        "spaceName": res.name,
+        "dueAt": ms(due_at),
+        "mustReturnEarly": must_return_early,
+        "message": f"Check-in QR thành công tại {res.name} ({res.code}) — sử dụng đến {_fmt_vn_hm(due_at)}.{msg_extra}",
+    }
 
 
 @router.post("/spaces", status_code=201)

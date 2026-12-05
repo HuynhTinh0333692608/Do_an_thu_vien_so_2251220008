@@ -1,11 +1,12 @@
 import { useState } from "react";
 import {
-  Camera, CheckCircle2, ClipboardList, Download, FilePlus2, GraduationCap, KeyRound, Laptop, PackageCheck, Plus, Printer, Search, ShoppingCart, Trash2, TriangleAlert, UsersRound, Wrench, XCircle,
+  Camera, CheckCircle2, ClipboardList, Download, FilePlus2, GraduationCap, KeyRound, Laptop, PackageCheck, Plus, Printer, QrCode, Search, ShoppingCart, Trash2, TriangleAlert, UsersRound, Wrench, XCircle,
 } from "lucide-react";
 import BarcodeScannerModal from "../../components/BarcodeScannerModal";
 import ReaderCodePicker from "../../components/ReaderCodePicker";
-import { EmptyState, PageHeader, Pill, Tabs } from "../../components/ui";
+import { EmptyState, Modal, PageHeader, Pill, Tabs } from "../../components/ui";
 import { useLibrary } from "../../context/libraryContext";
+import { API_ORIGIN } from "../../services/api";
 import { formatCountdown, formatDateTime, formatVND, useNow } from "../../utils/helpers";
 import { btnPrimary, btnSecondary, COPY_STATUS_STYLE, inputCls, labelCls, TYPE_LABEL } from "../../utils/styles";
 
@@ -864,8 +865,11 @@ function SpacesTab() {
   const now = useNow(1000);
   const [readerId, setReaderId] = useState("");
   const [newSpace, setNewSpace] = useState({ code: "", name: "", kind: "PC", location: "", capacity: 1 });
+  const [qrSpace, setQrSpace] = useState(null); // single space or "ALL"
 
   const selectedReader = readers.some((r) => r.id === Number(readerId)) ? Number(readerId) : "";
+  const origin = typeof window !== "undefined" ? window.location.origin : "https://do-an-thu-vien-so-2251220008.vercel.app";
+  const qrImgUrl = (code) => `${API_ORIGIN}/api/operations/spaces/${encodeURIComponent(code)}/qr?origin=${encodeURIComponent(origin)}`;
 
   const add = async (e) => {
     e.preventDefault();
@@ -876,19 +880,26 @@ function SpacesTab() {
 
   return (
     <div className="space-y-6">
-      {readers.length > 0 && (
-        <div className="rounded-2xl border border-red-100 bg-white p-5 shadow-sm">
-          <div className="max-w-xl">
+      <div className="flex flex-wrap items-end justify-between gap-4 rounded-2xl border border-red-100 bg-white p-5 shadow-sm">
+        <div className="min-w-64 flex-1">
+          {readers.length > 0 ? (
             <ReaderCodePicker
               readers={readers}
               value={selectedReader}
               onChange={setReaderId}
-              label="Check-in phòng máy / không gian theo Mã số (MSSV / Mã GV)"
+              label="Check-in thủ công (dự phòng) theo Mã số (MSSV / Mã GV)"
               placeholder="Nhập MSSV / Mã GV để Check-in (VD: 2251220008)…"
             />
-          </div>
+          ) : (
+            <p className="text-xs text-slate-600">
+              Bạn đọc tự quét <b>mã QR dán trên mỗi bàn máy tính / phòng học</b> bằng điện thoại để Check-in tại chỗ.
+            </p>
+          )}
         </div>
-      )}
+        <button type="button" onClick={() => setQrSpace("ALL")} className={btnPrimary}>
+          <QrCode size={16} /> In tất cả mã QR dán bàn ({spaces.length})
+        </button>
+      </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {spaces.map((s) => {
@@ -900,9 +911,19 @@ function SpacesTab() {
                 <Pill className={km.cls}>
                   <km.icon size={12} /> {s.code}
                 </Pill>
-                <Pill className={s.booking ? "bg-amber-100 text-amber-800 ring-amber-200" : "bg-emerald-50 text-emerald-700 ring-emerald-200"}>
-                  {s.booking ? "Đang dùng" : "Trống"}
-                </Pill>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setQrSpace(s)}
+                    title="Xem mã QR dán trên bàn"
+                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:border-red-300 hover:text-red-700"
+                  >
+                    <QrCode size={14} />
+                  </button>
+                  <Pill className={s.booking ? "bg-amber-100 text-amber-800 ring-amber-200" : "bg-emerald-50 text-emerald-700 ring-emerald-200"}>
+                    {s.booking ? (s.booking.status === "BOOKED" ? "Đã đặt" : "Đang dùng") : "Trống"}
+                  </Pill>
+                </div>
               </div>
               <p className="font-bold text-slate-900">{s.name}</p>
               <p className="text-xs text-slate-500">
@@ -914,8 +935,13 @@ function SpacesTab() {
                     {s.booking.status === "BOOKED" ? "Đã đặt trước:" : "Đang dùng:"} <b>{s.booking.userName}</b> ({s.booking.userCode})
                   </p>
                   <p className={`font-mono text-sm font-extrabold ${left <= 0 ? "text-rose-600" : "text-amber-700"}`}>
-                    {s.booking.status === "BOOKED" ? "Chờ Check-in (hủy sau 5p)" : formatCountdown(left)}
+                    {s.booking.status === "BOOKED" ? `Hẹn lúc ${formatDateTime(s.booking.scheduledAt)}` : formatCountdown(left)}
                   </p>
+                  {s.upcomingBooking && (
+                    <p className="rounded-lg bg-sky-50 px-2 py-1 text-[11px] font-semibold text-sky-800">
+                      Lịch đặt kế tiếp: {s.upcomingBooking.userCode} lúc {formatDateTime(s.upcomingBooking.scheduledAt)}
+                    </p>
+                  )}
                   <div className="flex gap-2">
                     {s.booking.status === "BOOKED" && (
                       <button onClick={() => run(actions.checkinSpace(s.booking.id))} className={`${btnPrimary} flex-1 !py-1.5 !text-xs`}>
@@ -940,6 +966,38 @@ function SpacesTab() {
           );
         })}
       </div>
+
+      {qrSpace && (
+        <Modal
+          title={qrSpace === "ALL" ? "Bộ mã QR dán trên bàn máy tính & phòng học" : `Mã QR Check-in tại bàn — ${qrSpace.code}`}
+          onClose={() => setQrSpace(null)}
+          wide={qrSpace === "ALL"}
+          footer={
+            <>
+              <button onClick={() => setQrSpace(null)} className={btnSecondary}>
+                Đóng
+              </button>
+              <button onClick={() => window.print()} className={btnPrimary}>
+                <Printer size={16} /> In mã QR dán bàn
+              </button>
+            </>
+          }
+        >
+          <p className="mb-4 text-xs text-slate-600">
+            Bạn đọc dùng camera điện thoại quét mã QR này để tự động Check-in tại chỗ. Nếu bàn đã có lịch đặt sau đó, hệ thống tự tính thời gian hoàn trả hoặc thông báo quay lại sau khi người đặt trước hết giờ.
+          </p>
+          <div className={`grid gap-4 ${qrSpace === "ALL" ? "sm:grid-cols-2 lg:grid-cols-3" : "grid-cols-1"}`}>
+            {(qrSpace === "ALL" ? spaces : [qrSpace]).map((sp) => (
+              <div key={sp.id} className="flex flex-col items-center rounded-2xl border border-slate-200 bg-white p-4 text-center">
+                <img src={qrImgUrl(sp.code)} alt={`QR ${sp.code}`} className="h-44 w-44 rounded-lg border border-slate-100" />
+                <p className="mt-2 font-mono text-base font-extrabold text-red-700">{sp.code}</p>
+                <p className="text-xs font-bold text-slate-800">{sp.name}</p>
+                <p className="text-[11px] text-slate-500">{sp.location}</p>
+              </div>
+            ))}
+          </div>
+        </Modal>
+      )}
 
       <form onSubmit={add} className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:grid-cols-6">
         <input value={newSpace.code} onChange={(e) => setNewSpace({ ...newSpace, code: e.target.value })} placeholder="Mã (PC-05)" className={inputCls} />

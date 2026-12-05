@@ -23,6 +23,8 @@ def user_out(u: User) -> dict:
         "status": u.status,
         "lockedUntil": ms(u.locked_until),
         "lockReason": u.lock_reason,
+        "approvedUploadsCount": int(u.approved_uploads_count or 0),
+        "restrictedReadCredits": int(u.restricted_read_credits or 0),
         "createdAt": ms(u.created_at),
     }
 
@@ -52,8 +54,11 @@ def book_out(b: Book, staff: bool = False) -> dict:
         "shelfCode": b.shelf.code if b.shelf else None,
         "shelfLabel": shelf_label(b),
         "price": b.price,
+        "digitalPrice": int(b.digital_price or 0),
         "access": b.access_level,
         "isVisible": bool(b.is_visible),
+        "submittedById": b.submitted_by_id,
+        "approvalStatus": b.approval_status or "APPROVED",
         "hasDigital": bool(b.file_path),
         "fileName": b.file_name,
         "fileKind": ext,

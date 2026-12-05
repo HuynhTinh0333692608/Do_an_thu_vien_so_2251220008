@@ -31,6 +31,8 @@ class User(Base):
     status: Mapped[str] = mapped_column(String(20), default="active")  # active | locked
     locked_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     lock_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    approved_uploads_count: Mapped[int] = mapped_column(Integer, default=0)
+    restricted_read_credits: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
@@ -64,8 +66,11 @@ class Book(Base):
     category_id: Mapped[int | None] = mapped_column(ForeignKey("categories.id"), nullable=True)
     shelf_id: Mapped[int | None] = mapped_column(ForeignKey("shelves.id"), nullable=True)
     price: Mapped[int] = mapped_column(Integer, default=0)
+    digital_price: Mapped[int] = mapped_column(Integer, default=0)
     access_level: Mapped[str | None] = mapped_column(String(20), nullable=True)  # public | restricted | internal
     is_visible: Mapped[bool] = mapped_column(Boolean, default=True)
+    submitted_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    approval_status: Mapped[str] = mapped_column(String(20), default="APPROVED", index=True)  # APPROVED | PENDING | REJECTED
     file_path: Mapped[str | None] = mapped_column(String(300), nullable=True)
     file_name: Mapped[str | None] = mapped_column(String(300), nullable=True)
     file_blob: Mapped[bytes | None] = mapped_column(LongBlob, nullable=True, deferred=True)
@@ -315,3 +320,19 @@ class SpaceBooking(Base):
 
     resource: Mapped["SpaceResource"] = relationship()
     user: Mapped["User"] = relationship()
+
+
+class DigitalUnlock(Base):
+    """Lịch sử mở khóa đọc toàn văn tài liệu Hạn chế (bằng lượt thưởng 3 bài duyệt = 5 lượt hoặc mua trả phí)."""
+    __tablename__ = "digital_unlocks"
+    __table_args__ = (UniqueConstraint("user_id", "book_id", name="uq_digital_unlock_user_book"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    book_id: Mapped[int] = mapped_column(ForeignKey("books.id", ondelete="CASCADE"), index=True)
+    unlock_type: Mapped[str] = mapped_column(String(20), default="CREDIT")  # CREDIT | PURCHASE
+    amount_paid: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    user: Mapped["User"] = relationship()
+    book: Mapped["Book"] = relationship()

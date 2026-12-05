@@ -2,6 +2,7 @@ import tempfile
 import time
 import uuid
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
@@ -10,10 +11,11 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 
 from .. import config
 from ..database import get_db
-from ..deps import get_current_user, require_roles
+from ..deps import ensure_active, get_current_user, require_roles
 from ..models import Book, BookCopy, BookReview, BorrowRecord, Category, Favorite, Holiday, Reservation, SearchHistory, Shelf, User
-from ..services import ai_extract, groq_ai, search
+from ..services import ai_extract, book_lookup, groq_ai, search
 from ..services.audit import write_log
+from ..services.notifications import push_notification
 from ..services.serializers import book_out, ms
 from ..services.settings_service import get_settings
 
@@ -24,7 +26,12 @@ ACCESS_LEVELS = ("public", "restricted", "internal")
 
 
 def _load_books(db: Session, include_hidden: bool = False):
-    q = select(Book).options(selectinload(Book.copies), joinedload(Book.shelf)).order_by(Book.id.desc())
+    q = (
+        select(Book)
+        .options(selectinload(Book.copies), joinedload(Book.shelf))
+        .where(Book.approval_status == "APPROVED")
+        .order_by(Book.id.desc())
+    )
     if not include_hidden:
         q = q.where(Book.is_visible.is_(True))
     return db.scalars(q).unique().all()
@@ -256,13 +263,51 @@ async def analyze(
                 result["shelfId"] = matched_shelf
         result["lowConfidence"] = any(v < cfg["confidenceThreshold"] for v in result["confidence"].values())
 
+    is_image = ext in ai_extract.IMAGE_EXT
+    summary_source = "document_text" if not is_image else "ai_inferred"
+    summary_source_label = (
+        "Tóm tắt trực tiếp từ nội dung tệp"
+        if not is_image
+        else "AI suy diễn từ ảnh bìa (Thủ thư nên rà soát lại)"
+    )
+
+    # Đối chiếu Google Books API (+ dự phòng Open Library) cho ảnh bìa sách giấy
+    if is_image and result.get("title"):
+        looked = book_lookup.lookup_book_metadata(result["title"], result.get("author") or "")
+        if looked:
+            if not result.get("author") and looked.get("author"):
+                result["author"] = looked["author"][:200]
+                result["confidence"]["author"] = 0.93
+            if not result.get("year") and looked.get("year"):
+                result["year"] = looked["year"]
+                result["confidence"]["year"] = 0.93
+            desc = (looked.get("description") or "").strip()
+            if len(desc) >= 35:
+                edited = groq_ai.summarize_grounded_description(
+                    result["title"], result.get("author") or "", desc
+                )
+                result["summary"] = (edited or desc)[:1500]
+                result["confidence"]["summary"] = 0.97
+                src = looked.get("source") or "google_books"
+                summary_source = src
+                src_name = "Google Books" if src == "google_books" else "Open Library"
+                summary_source_label = f"Tra cứu {src_name} + AI biên tập"
+                notes.append(f"Đã đối chiếu thông tin sách thật từ {src_name} API (chống AI suy diễn sai).")
+            else:
+                notes.append("Tìm thấy đầu sách trên Google Books/Open Library nhưng chưa có mô tả chi tiết — dùng AI suy diễn từ ảnh bìa.")
+        else:
+            notes.append("Không tìm thấy đầu sách trên Google Books — sử dụng tóm tắt AI suy diễn từ ảnh bìa.")
+        result["lowConfidence"] = any(v < cfg["confidenceThreshold"] for v in result["confidence"].values())
+
     result.update(
         {
             "rawText": text[:1800],
             "textLength": len(text),
-            "fileKind": "image" if ext in ai_extract.IMAGE_EXT else "document",
+            "fileKind": "image" if is_image else "document",
             "ocrAvailable": bool(config.GROQ_API_KEY) or ai_extract.ocr_available(),
             "aiEngine": "groq" if groq_data else "local",
+            "summarySource": summary_source,
+            "summarySourceLabel": summary_source_label,
             "notes": notes,
         }
     )
@@ -289,6 +334,7 @@ async def publish_book(
     category_id: int | None = Form(None),
     shelf_id: int | None = Form(None),
     price: int = Form(0),
+    digital_price: int = Form(0),
     access_level: str = Form(""),
     barcodes: str = Form(""),
     file: UploadFile | None = File(None),
@@ -354,8 +400,10 @@ async def publish_book(
             category_id=category_id,
             shelf_id=shelf_id if codes else None,
             price=price if codes else 0,
+            digital_price=max(0, digital_price) if (has_file and access_level == "restricted") else 0,
             access_level=access_level if has_file else None,
             is_visible=True,
+            approval_status="APPROVED",
             file_path=file_path,
             file_name=file_name,
             file_blob=file_blob,
@@ -384,6 +432,7 @@ class BookUpdate(BaseModel):
     categoryId: int | None = None
     shelfId: int | None = None
     price: int = 0
+    digitalPrice: int | None = None
     access: str | None = None
     isVisible: bool | None = None
 
@@ -403,6 +452,8 @@ def update_book(book_id: int, data: BookUpdate, db: Session = Depends(get_db), u
         b.shelf_id, b.price = data.shelfId, data.price
     if b.file_path and data.access:
         b.access_level = data.access
+    if b.file_path and data.digitalPrice is not None:
+        b.digital_price = max(0, int(data.digitalPrice))
     if data.isVisible is not None:
         b.is_visible = data.isVisible
     db.commit()
@@ -504,3 +555,189 @@ def delete_copy(copy_id: int, db: Session = Depends(get_db), user: User = Depend
     db.delete(c)
     db.commit()
     return {"message": "Đã xóa bản sao."}
+
+
+# ---------------------------------------------------------------- Độc giả đóng góp tài liệu số (báo cáo, đồ án tham khảo)
+def _submission_out(b: Book, uploader: User | None) -> dict:
+    d = book_out(b, staff=False)
+    d["submitterName"] = uploader.full_name if uploader else "Độc giả"
+    d["submitterCode"] = uploader.code if uploader else ""
+    d["submitterType"] = uploader.user_type if uploader else "student"
+    d["submitterClass"] = (uploader.class_name or "") if uploader else ""
+    return d
+
+
+@router.post("/books/submissions", status_code=201)
+async def submit_digital_document(
+    title: str = Form(...),
+    author: str = Form(""),
+    year: int | None = Form(None),
+    summary: str = Form(""),
+    category_id: int | None = Form(None),
+    access_level: str = Form("internal"),  # internal (Lưu hành - chỉ xem không tải) | restricted (Hạn chế - 10 trang đầu) | public
+    digital_price: int = Form(0),
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Độc giả (Sinh viên / Giảng viên) đăng tải tài liệu số / báo cáo tham khảo để Thủ thư phê duyệt."""
+    ensure_active(user)
+    title = title.strip()
+    if len(title) < 3:
+        raise HTTPException(400, "Vui lòng nhập nhan đề tài liệu (ít nhất 3 ký tự).")
+    if access_level not in ACCESS_LEVELS:
+        access_level = "internal"
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in DOC_EXT:
+        raise HTTPException(400, "Tài liệu số chỉ hỗ trợ định dạng PDF hoặc Word (.docx).")
+    if category_id and not db.get(Category, category_id):
+        category_id = None
+
+    file_path = f"{uuid.uuid4().hex}{ext}"
+    dest = config.DOCUMENTS_DIR / file_path
+    file_blob = None
+    text = ""
+    try:
+        size = await _save_upload(file, dest)
+        if size <= 30 * 1024 * 1024:
+            file_blob = dest.read_bytes()
+        try:
+            text, _ = ai_extract.extract_text(dest, ext, [])
+        except Exception:  # noqa: BLE001
+            text = ""
+        price_val = max(0, int(digital_price or 0))
+        if access_level == "restricted" and price_val == 0:
+            price_val = 20000
+        book = Book(
+            title=title[:300],
+            author=(author.strip() or user.full_name)[:250],
+            publish_year=year,
+            summary=summary.strip(),
+            category_id=category_id,
+            shelf_id=None,
+            price=0,
+            digital_price=price_val if access_level == "restricted" else 0,
+            access_level=access_level,
+            is_visible=False,
+            submitted_by_id=user.id,
+            approval_status="PENDING",
+            file_path=file_path,
+            file_name=Path(file.filename or f"tailieu{ext}").name,
+            file_blob=file_blob,
+            content_text=text[:200000],
+        )
+        db.add(book)
+        db.flush()
+        write_log(db, user, "SUBMIT_DIGITAL", f"TV-{book.id:04d}", f'Độc giả gửi tài liệu số "{book.title}" chờ duyệt')
+        db.commit()
+    except Exception:
+        dest.unlink(missing_ok=True)
+        raise
+    return {
+        "id": book.id,
+        "message": f'Đã gửi tài liệu "{book.title}" thành công! Vui lòng chờ Thủ thư phê duyệt (đủ 3 tài liệu được duyệt sẽ được tặng 5 lượt đọc tài liệu hạn chế).',
+    }
+
+
+@router.get("/books/submissions/mine")
+def my_submissions(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    rows = db.scalars(
+        select(Book)
+        .options(selectinload(Book.copies), joinedload(Book.shelf))
+        .where(Book.submitted_by_id == user.id)
+        .order_by(Book.id.desc())
+    ).unique().all()
+    approved = int(user.approved_uploads_count or 0)
+    return {
+        "approvedUploadsCount": approved,
+        "restrictedReadCredits": int(user.restricted_read_credits or 0),
+        "nextRewardRemaining": 3 - (approved % 3),
+        "items": [_submission_out(b, user) for b in rows],
+    }
+
+
+@router.get("/books/submissions/pending")
+def list_pending_submissions(db: Session = Depends(get_db), staff: User = Depends(require_roles(*STAFF))):
+    rows = db.scalars(
+        select(Book)
+        .options(selectinload(Book.copies), joinedload(Book.shelf))
+        .where(Book.submitted_by_id.is_not(None))
+        .order_by(Book.id.desc())
+    ).unique().all()
+    uids = {b.submitted_by_id for b in rows if b.submitted_by_id}
+    users_map = {u.id: u for u in db.scalars(select(User).where(User.id.in_(uids))).all()} if uids else {}
+    return [_submission_out(b, users_map.get(b.submitted_by_id)) for b in rows]
+
+
+class SubmissionReviewIn(BaseModel):
+    action: Literal["APPROVE", "REJECT"]
+    accessLevel: Literal["public", "restricted", "internal"] | None = None
+    digitalPrice: int | None = None
+    note: str = ""
+
+
+@router.post("/books/submissions/{book_id}/review")
+def review_submission(
+    book_id: int,
+    data: SubmissionReviewIn,
+    db: Session = Depends(get_db),
+    staff: User = Depends(require_roles(*STAFF)),
+):
+    """Thủ thư / Admin phê duyệt hoặc từ chối tài liệu số do độc giả đóng góp (duyệt đủ 3 bài → tặng 5 lượt đọc hạn chế)."""
+    b = db.get(Book, book_id)
+    if not b or not b.submitted_by_id:
+        raise HTTPException(404, "Không tìm thấy tài liệu đóng góp.")
+    if b.approval_status == "APPROVED" and data.action == "APPROVE":
+        raise HTTPException(400, "Tài liệu này đã được phê duyệt trước đó.")
+
+    uploader = db.get(User, b.submitted_by_id)
+    if data.action == "APPROVE":
+        b.approval_status = "APPROVED"
+        b.is_visible = True
+        if data.accessLevel:
+            b.access_level = data.accessLevel
+        if data.digitalPrice is not None:
+            b.digital_price = max(0, int(data.digitalPrice))
+        elif b.access_level == "restricted" and not b.digital_price:
+            b.digital_price = 20000
+
+        reward_msg = ""
+        if uploader:
+            uploader.approved_uploads_count = int(uploader.approved_uploads_count or 0) + 1
+            cnt = uploader.approved_uploads_count
+            if cnt % 3 == 0:
+                uploader.restricted_read_credits = int(uploader.restricted_read_credits or 0) + 5
+                reward_msg = " Độc giả đạt mốc 3 bài duyệt và đã được cộng +5 lượt đọc tài liệu hạn chế!"
+                push_notification(
+                    db,
+                    uploader.id,
+                    "Tặng 5 lượt đọc tài liệu hạn chế!",
+                    f'Chúc mừng! Tài liệu "{b.title}" đã được duyệt (tổng {cnt} tài liệu được duyệt). Bạn vừa được tặng +5 lượt đọc tài liệu Hạn chế miễn phí!',
+                    "SUCCESS",
+                )
+            else:
+                rem = 3 - (cnt % 3)
+                push_notification(
+                    db,
+                    uploader.id,
+                    "Tài liệu đóng góp đã được phê duyệt",
+                    f'Tài liệu "{b.title}" của bạn đã được Thủ thư phê duyệt và xuất bản. Cần thêm {rem} bài được duyệt để nhận 5 lượt đọc tài liệu hạn chế.',
+                    "INFO",
+                )
+        write_log(db, staff, "APPROVE_SUBMISSION", f"TV-{b.id:04d}", f'Phê duyệt tài liệu đóng góp "{b.title}"')
+        db.commit()
+        return {"message": f'Đã phê duyệt & xuất bản "{b.title}".{reward_msg}'}
+
+    b.approval_status = "REJECTED"
+    b.is_visible = False
+    if uploader:
+        push_notification(
+            db,
+            uploader.id,
+            "Tài liệu đóng góp chưa được phê duyệt",
+            f'Tài liệu "{b.title}" chưa đạt yêu cầu xuất bản.' + (f" Lý do: {data.note.strip()}" if data.note.strip() else ""),
+            "WARNING",
+        )
+    write_log(db, staff, "REJECT_SUBMISSION", f"TV-{b.id:04d}", f'Từ chối tài liệu đóng góp "{b.title}"')
+    db.commit()
+    return {"message": f'Đã từ chối tài liệu "{b.title}".'}

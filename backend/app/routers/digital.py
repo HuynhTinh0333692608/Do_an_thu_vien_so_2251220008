@@ -7,15 +7,19 @@ from pathlib import Path
 
 import docx
 import pymupdf as fitz
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse, Response
 from PIL import Image
+from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import config
 from ..database import get_db
 from ..deps import ensure_active, get_current_user
-from ..models import Book, User
+from ..models import Book, DigitalUnlock, User
 from ..services.settings_service import get_settings
 
 router = APIRouter(prefix="/digital", tags=["Thư viện số"])
@@ -247,16 +251,93 @@ def ensure_local_doc(b: Book) -> Path | None:
     return None
 
 
+def _has_full_access(db: Session, b: Book, user: User) -> bool:
+    """Thủ thư, Admin, Giảng viên và Tác giả luôn xem đầy đủ; Sinh viên xem đủ khi không bị hạn chế hoặc đã mở khóa."""
+    if user.role in ("admin", "librarian") or user.user_type == "lecturer":
+        return True
+    if b.submitted_by_id and b.submitted_by_id == user.id:
+        return True
+    if b.access_level != "restricted":
+        return True
+    return bool(
+        db.scalar(select(DigitalUnlock.id).where(DigitalUnlock.user_id == user.id, DigitalUnlock.book_id == b.id).limit(1))
+    )
+
+
 def _get_doc(db: Session, book_id: int, user: User) -> tuple[Book, Path]:
     ensure_active(user)
     _check_rate_limit(user.id)
     b = db.get(Book, book_id)
-    if not b or not b.file_path or (not b.is_visible and user.role == "reader"):
+    is_owner = bool(b and b.submitted_by_id and b.submitted_by_id == user.id)
+    if not b or not b.file_path or (not b.is_visible and user.role == "reader" and not is_owner):
         raise HTTPException(404, "Tài liệu số không tồn tại.")
     path = ensure_local_doc(b)
     if not path:
         raise HTTPException(404, "Tệp tài liệu không còn trên máy chủ. Thủ thư vui lòng tải lại tệp này.")
     return b, path
+
+
+@router.get("/{book_id}/access-status")
+def access_status(book_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Kiểm tra quyền đọc toàn văn, giá mở khóa và số lượt thưởng đọc tài liệu hạn chế của độc giả."""
+    b = db.get(Book, book_id)
+    if not b or not b.file_path:
+        raise HTTPException(404, "Tài liệu số không tồn tại.")
+    cfg = get_settings(db)
+    full = _has_full_access(db, b, user)
+    price = int(b.digital_price or 0) or (20000 if b.access_level == "restricted" else 0)
+    approved = int(user.approved_uploads_count or 0)
+    return {
+        "unlocked": full,
+        "canDownload": b.access_level == "public",
+        "accessLevel": b.access_level,
+        "limitPages": None if full else cfg["restrictedPreviewPages"],
+        "digitalPrice": price,
+        "credits": int(user.restricted_read_credits or 0),
+        "approvedUploads": approved,
+        "nextRewardRemaining": 3 - (approved % 3),
+    }
+
+
+class UnlockIn(BaseModel):
+    mode: Literal["credit", "purchase"] = "credit"
+
+
+@router.post("/{book_id}/unlock")
+def unlock_restricted(book_id: int, data: UnlockIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Mở khóa đọc toàn văn tài liệu Hạn chế bằng 1 lượt thưởng (3 bài duyệt = 5 lượt) hoặc thanh toán mua quyền đọc."""
+    ensure_active(user)
+    b = db.get(Book, book_id)
+    if not b or not b.file_path:
+        raise HTTPException(404, "Tài liệu số không tồn tại.")
+    if _has_full_access(db, b, user):
+        return {"unlocked": True, "credits": int(user.restricted_read_credits or 0), "message": "Bạn đã có quyền đọc toàn văn tài liệu này."}
+
+    if data.mode == "credit":
+        credits = int(user.restricted_read_credits or 0)
+        if credits <= 0:
+            raise HTTPException(
+                400,
+                "Bạn chưa có lượt đọc tài liệu hạn chế miễn phí. Hãy đóng góp đủ 3 tài liệu được Thủ thư duyệt để nhận 5 lượt đọc!",
+            )
+        user.restricted_read_credits = credits - 1
+        db.add(DigitalUnlock(user_id=user.id, book_id=b.id, unlock_type="CREDIT", amount_paid=0))
+        db.commit()
+        return {
+            "unlocked": True,
+            "credits": user.restricted_read_credits,
+            "message": f"Đã dùng 1 lượt đọc miễn phí (còn {user.restricted_read_credits} lượt). Tài liệu đã mở khóa toàn văn!",
+        }
+
+    price = int(b.digital_price or 0) or 20000
+    db.add(DigitalUnlock(user_id=user.id, book_id=b.id, unlock_type="PURCHASE", amount_paid=price))
+    db.commit()
+    return {
+        "unlocked": True,
+        "amountPaid": price,
+        "credits": int(user.restricted_read_credits or 0),
+        "message": f"Đã thanh toán {price:,}đ mở khóa đọc toàn văn tài liệu!".replace(",", "."),
+    }
 
 
 @router.get("/{book_id}/stream")
@@ -265,7 +346,7 @@ def stream(book_id: int, db: Session = Depends(get_db), user: User = Depends(get
     b, path = _get_doc(db, book_id, user)
     ext = b.file_path.lower().rsplit(".", 1)[-1]
     cfg = get_settings(db)
-    limit_pages = cfg["restrictedPreviewPages"] if (b.access_level == "restricted" and user.role == "reader") else None
+    limit_pages = None if _has_full_access(db, b, user) else cfg["restrictedPreviewPages"]
     wm = _ascii(f"{user.code} - {user.email}")
 
     if ext == "pdf":

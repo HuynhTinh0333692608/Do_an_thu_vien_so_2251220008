@@ -1,8 +1,14 @@
+import csv
+import io
 import re
+import unicodedata
 from datetime import date, timedelta
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+import openpyxl
+from openpyxl.styles import Alignment, Font, PatternFill
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -174,6 +180,201 @@ def delete_user(user_id: int, db: Session = Depends(get_db), me: User = Depends(
     write_log(db, me, "DELETE_USER", code, f"Xóa tài khoản {name}")
     db.commit()
     return {"message": "Đã xóa người dùng."}
+
+
+def _fold_hdr(s: str) -> str:
+    txt = unicodedata.normalize("NFD", str(s or "").strip())
+    txt = "".join(c for c in txt if unicodedata.category(c) != "Mn")
+    return re.sub(r"[^a-z0-9]", "", txt.replace("đ", "d").replace("Đ", "d").lower())
+
+
+def build_users_template_xlsx() -> bytes:
+    """Sinh file Excel (.xlsx) mẫu nhập danh sách Sinh viên, Giảng viên & Thủ thư đầy đủ cột."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "DanhSachNguoiDung"
+
+    headers = [
+        "MaSo",
+        "HoVaTen",
+        "Email",
+        "VaiTro",
+        "LoaiTaiKhoan",
+        "Lop",
+        "BoMon",
+        "MatKhau",
+        "BatDoiMatKhauLanDau",
+    ]
+    ws.append(headers)
+    hdr_fill = PatternFill(start_color="B91C1C", end_color="B91C1C", fill_type="solid")
+    hdr_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+    for col_idx, _ in enumerate(headers, 1):
+        cell = ws.cell(row=1, column=col_idx)
+        cell.fill = hdr_fill
+        cell.font = hdr_font
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+
+    sample_rows = [
+        ["2251220008", "Huỳnh Tỉnh", "2251220008@dau.edu.vn", "reader", "student", "22CT1", "", "dau@123", 1],
+        ["2251220001", "Nguyễn Văn An", "2251220001@dau.edu.vn", "reader", "student", "22CT1", "", "dau@123", 1],
+        ["2251220002", "Trần Thị Bảo Ngọc", "2251220002@dau.edu.vn", "reader", "student", "22CT2", "", "dau@123", 1],
+        ["2251220003", "Lê Hoàng Minh", "2251220003@dau.edu.vn", "reader", "student", "22CT3", "", "dau@123", 1],
+        ["GV001", "ThS. Nguyễn Tất Phú Cường", "gv001@dau.edu.vn", "reader", "lecturer", "", "Công nghệ phần mềm", "GV@123", 1],
+        ["GV002", "TS. Trần Văn Khoa", "gv002@dau.edu.vn", "reader", "lecturer", "", "Trí tuệ nhân tạo", "GV@123", 1],
+        ["TT001", "Thủ thư Thư viện DAU", "thuthu@dau.edu.vn", "librarian", "staff", "", "Phòng Thư viện", "ThuThu@DAU2026", 0],
+    ]
+    for row in sample_rows:
+        ws.append(row)
+
+    widths = [15, 28, 28, 12, 15, 10, 24, 18, 22]
+    for idx, w in enumerate(widths, 1):
+        ws.column_dimensions[openpyxl.utils.get_column_letter(idx)].width = w
+
+    guide = wb.create_sheet(title="HuongDan")
+    guide.append(["Cột", "Bắt buộc", "Giá trị hợp lệ / Ghi chú"])
+    guide.append(["MaSo", "Có", "Mã sinh viên (2251220008), Mã giảng viên (GV001) hoặc Mã nhân viên (TT001). Dùng để đăng nhập."])
+    guide.append(["HoVaTen", "Có", "Họ và tên đầy đủ của người dùng."])
+    guide.append(["Email", "Không", "Để trống hệ thống tự tạo <maso>@dau.edu.vn."])
+    guide.append(["VaiTro", "Không", "reader (Độc giả - mặc định) | librarian (Thủ thư) | admin (Quản trị viên)."])
+    guide.append(["LoaiTaiKhoan", "Không", "student (Sinh viên) | lecturer (Giảng viên) | staff (Nhân sự/Thủ thư)."])
+    guide.append(["Lop", "Không", "Lớp hành chính của sinh viên (VD: 22CT1, 22CT2)."])
+    guide.append(["BoMon", "Không", "Môn giảng dạy của giảng viên hoặc phòng ban của thủ thư."])
+    guide.append(["MatKhau", "Không", "Để trống tự dùng mặc định: dau@123 (SV), GV@123 (GV), ThuThu@123 (Thủ thư)."])
+    guide.append(["BatDoiMatKhauLanDau", "Không", "1 = Bắt đổi mật khẩu khi đăng nhập lần đầu; 0 = Không bắt buộc."])
+    for col_idx, w in enumerate([22, 12, 72], 1):
+        guide.column_dimensions[openpyxl.utils.get_column_letter(col_idx)].width = w
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+@router.get("/users/import-template")
+def download_users_template():
+    data = build_users_template_xlsx()
+    return Response(
+        content=data,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="Mau_Nhap_Danh_Sach_Nguoi_Dung_DAU.xlsx"'},
+    )
+
+
+@router.post("/users/import-excel")
+async def import_users_excel(
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    me: User = Depends(get_current_user),
+):
+    """Nhập hàng loạt người dùng (Sinh viên, Giảng viên, Thủ thư) từ file Excel (.xlsx) hoặc CSV."""
+    fname = (file.filename or "").lower()
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(400, "Tệp tải lên rỗng.")
+
+    rows_data: list[dict[str, str]] = []
+    if fname.endswith(".xlsx") or fname.endswith(".xlsm"):
+        try:
+            wb = openpyxl.load_workbook(io.BytesIO(raw), data_only=True)
+            ws = wb.active
+            all_rows = list(ws.iter_rows(values_only=True))
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(400, f"Không đọc được tệp Excel (.xlsx): {exc}") from exc
+        if len(all_rows) < 2:
+            raise HTTPException(400, "Tệp Excel cần có dòng tiêu đề và ít nhất 1 dòng dữ liệu.")
+        headers = [_fold_hdr(h) for h in all_rows[0]]
+        for r in all_rows[1:]:
+            if not any(v is not None and str(v).strip() for v in r):
+                continue
+            rows_data.append({headers[i]: ("" if i >= len(r) or r[i] is None else str(r[i]).strip()) for i in range(len(headers))})
+    elif fname.endswith(".csv"):
+        text = raw.decode("utf-8-sig", errors="replace")
+        reader = csv.DictReader(io.StringIO(text))
+        for r in reader:
+            rows_data.append({_fold_hdr(k): str(v or "").strip() for k, v in r.items() if k})
+    else:
+        raise HTTPException(400, "Chỉ hỗ trợ định dạng Excel (.xlsx) hoặc CSV (.csv).")
+
+    def _pick(row: dict[str, str], *keys: str) -> str:
+        for k in keys:
+            if row.get(k):
+                return row[k].strip()
+        return ""
+
+    created = updated = skipped = 0
+    errors: list[str] = []
+
+    for idx, row in enumerate(rows_data, start=2):
+        code = _pick(row, "maso", "code", "mssv", "magv", "manv", "manguoidung").upper()
+        name = _pick(row, "hovaten", "fullname", "name", "ten")
+        if not code or not name:
+            skipped += 1
+            errors.append(f"Dòng {idx}: Thiếu Mã số hoặc Họ và tên.")
+            continue
+
+        raw_role = _fold_hdr(_pick(row, "vaitro", "role"))
+        role = "librarian" if raw_role in ("librarian", "thuthu") else ("admin" if raw_role in ("admin", "quantri", "quantrivien") else "reader")
+
+        raw_type = _fold_hdr(_pick(row, "loaitaikhoan", "loai", "usertype", "type", "doituong"))
+        if raw_type in ("lecturer", "giangvien", "gv"):
+            utype = "lecturer"
+        elif raw_type in ("staff", "nhanvien", "thuthu", "canbo"):
+            utype = "staff"
+        elif code.startswith("GV"):
+            utype = "lecturer"
+        else:
+            utype = "student"
+        utype = _normalize_type(role, utype)
+
+        email = _pick(row, "email", "mail").lower() or f"{code.lower()}@dau.edu.vn"
+        if not EMAIL_RE.match(email):
+            email = f"{code.lower()}@dau.edu.vn"
+
+        class_name = _pick(row, "lop", "classname", "class")
+        subject = _pick(row, "bomon", "monday", "subject", "donvi", "khoa")
+        pw = _pick(row, "matkhau", "password", "pass")
+        if not pw:
+            pw = "GV@123" if utype == "lecturer" else ("ThuThu@123" if role != "reader" else "dau@123")
+        raw_must = _fold_hdr(_pick(row, "batdoimatkhaulanau", "batdoimatkhaulandau", "mustchangepassword", "doimatkhau"))
+        must_change = raw_must in ("1", "true", "yes", "co", "x") if raw_must else (role == "reader")
+
+        existing = db.scalar(select(User).where(func.upper(User.code) == code))
+        if existing:
+            existing.full_name = name[:150]
+            existing.role = role if existing.id != me.id else existing.role
+            existing.user_type = _normalize_type(existing.role, utype)
+            existing.class_name = class_name[:50]
+            existing.subject = subject[:120]
+            if not db.scalar(select(User).where(User.email == email, User.id != existing.id)):
+                existing.email = email
+            updated += 1
+        else:
+            if db.scalar(select(User).where(User.email == email)):
+                email = f"{code.lower()}@dau.edu.vn"
+            db.add(
+                User(
+                    full_name=name[:150],
+                    email=email[:190],
+                    code=code[:50],
+                    password_hash=hash_password(pw[:72]),
+                    role=role,
+                    user_type=utype,
+                    class_name=class_name[:50],
+                    subject=subject[:120],
+                    must_change_password=must_change,
+                    status="active",
+                )
+            )
+            created += 1
+
+    write_log(db, me, "IMPORT_USERS_EXCEL", fname[:60], f"Nhập Excel: thêm mới {created}, cập nhật {updated}, bỏ qua {skipped}")
+    db.commit()
+    return {
+        "created": created,
+        "updated": updated,
+        "skipped": skipped,
+        "errors": errors[:20],
+        "message": f"Đã nhập xong danh sách: thêm mới {created}, cập nhật {updated}" + (f", bỏ qua {skipped} dòng lỗi." if skipped else "."),
+    }
 
 
 # ---------------------------------------------------------------- Kệ sách & chuyên ngành

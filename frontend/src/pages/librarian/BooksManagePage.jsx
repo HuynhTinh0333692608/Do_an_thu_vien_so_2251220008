@@ -1,22 +1,66 @@
-import { useMemo, useState } from "react";
-import { ArrowUpDown, BookMarked, BookOpen, Eye, EyeOff, FileText, MapPin, Pencil, Plus, QrCode, Save, Search, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ArrowUpDown, BookMarked, BookOpen, CheckCircle2, Eye, EyeOff, FileCheck2, FileText, MapPin, Pencil, Plus, QrCode, Save, Search, Trash2, XCircle } from "lucide-react";
 import { QrLabelsModal } from "../../components/BookExtraModals";
 import { EmptyState, Modal, PageHeader, Pill, Tabs } from "../../components/ui";
 import { useLibrary } from "../../context/libraryContext";
-import { assetUrl } from "../../services/api";
+import { api, assetUrl } from "../../services/api";
 import { ACCESS_META, formatVND } from "../../utils/helpers";
 import { btnPrimary, btnSecondary, COPY_STATUS_STYLE, inputCls, labelCls } from "../../utils/styles";
 
-/** Quản lý kho sách: tách riêng Sách giấy truyền thống (sắp xếp trật tự theo Kệ/Chuyên ngành) và Sách bản số. */
+/** Quản lý kho sách: Sách giấy truyền thống, Sách bản số và Duyệt tài liệu số do độc giả đóng góp. */
 export default function BooksManagePage({ onRead }) {
-  const { books, categories, shelves, actions, run } = useLibrary();
-  const [tab, setTab] = useState("physical"); // physical | digital
+  const { books, categories, shelves, actions, run, notify } = useLibrary();
+  const [tab, setTab] = useState("physical"); // physical | digital | submissions
   const [q, setQ] = useState("");
   const [catFilter, setCatFilter] = useState("all");
   const [shelfFilter, setShelfFilter] = useState("all");
   const [sortBy, setSortBy] = useState("shelf"); // shelf | title | newest | available
   const [editing, setEditing] = useState(null);
   const [copiesBook, setCopiesBook] = useState(null);
+  const [submissions, setSubmissions] = useState([]);
+  const [reviewingId, setReviewingId] = useState(null);
+  const [subPrices, setSubPrices] = useState({});
+
+  const loadSubmissions = useCallback(async () => {
+    try {
+      const rows = await api.get("/books/submissions/pending");
+      setSubmissions(rows || []);
+    } catch {
+      /* bỏ qua */
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .get("/books/submissions/pending")
+      .then((rows) => !cancelled && setSubmissions(rows || []))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const pendingCount = useMemo(() => submissions.filter((s) => s.approvalStatus === "PENDING").length, [submissions]);
+
+  const reviewSub = async (sub, action) => {
+    setReviewingId(sub.id);
+    try {
+      const priceVal = subPrices[sub.id] !== undefined ? Number(subPrices[sub.id]) || 0 : sub.digitalPrice || 20000;
+      const res = await api.post(`/books/submissions/${sub.id}/review`, {
+        action,
+        accessLevel: sub.access || "internal",
+        digitalPrice: sub.access === "restricted" ? priceVal : 0,
+      });
+      notify(res.message, "success");
+      await loadSubmissions();
+      await actions.refresh();
+    } catch (e) {
+      notify(e.message, "error");
+    } finally {
+      setReviewingId(null);
+    }
+  };
 
   const catName = (id) => categories.find((c) => c.id === id)?.name || "—";
 
@@ -58,10 +102,10 @@ export default function BooksManagePage({ onRead }) {
   }, [tab, physicalBooks, digitalBooks, catFilter, shelfFilter, q, sortBy, shelves]);
 
   return (
-    <div className="p-8">
+    <div className="p-4 sm:p-8">
       <PageHeader
         title="Quản lý sách"
-        subtitle={`${physicalBooks.length} đầu sách giấy truyền thống · ${digitalBooks.length} tài liệu bản số. Thêm mới tại mục Biên mục AI.`}
+        subtitle={`${physicalBooks.length} đầu sách giấy truyền thống · ${digitalBooks.length} tài liệu bản số · ${pendingCount} tài liệu độc giả chờ duyệt.`}
       />
 
       <Tabs
@@ -70,9 +114,70 @@ export default function BooksManagePage({ onRead }) {
         tabs={[
           { id: "physical", label: "Sách giấy truyền thống", icon: BookMarked, badge: physicalBooks.length },
           { id: "digital", label: "Sách bản số (PDF / Word)", icon: FileText, badge: digitalBooks.length },
+          { id: "submissions", label: "Duyệt tài liệu độc giả", icon: FileCheck2, badge: pendingCount },
         ]}
       />
 
+      {tab === "submissions" ? (
+        <div className="space-y-3">
+          {submissions.length === 0 ? (
+            <EmptyState icon={FileCheck2} title="Chưa có tài liệu đóng góp từ độc giả" desc="Khi sinh viên hoặc giảng viên gửi báo cáo/tài liệu số, danh sách chờ duyệt sẽ hiển thị tại đây." />
+          ) : (
+            submissions.map((s) => {
+              const acc = ACCESS_META[s.access] || ACCESS_META.internal;
+              const isPending = s.approvalStatus === "PENDING";
+              return (
+                <div key={s.id} className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-xs font-bold text-slate-400">{s.code}</span>
+                      <p className="font-bold text-slate-900">{s.title}</p>
+                      <Pill className={acc.cls}>{acc.short}</Pill>
+                      <Pill className={s.approvalStatus === "APPROVED" ? "bg-emerald-50 text-emerald-700 ring-emerald-200" : s.approvalStatus === "REJECTED" ? "bg-rose-50 text-rose-700 ring-rose-200" : "bg-amber-50 text-amber-700 ring-amber-200"}>
+                        {s.approvalStatus === "APPROVED" ? "Đã duyệt" : s.approvalStatus === "REJECTED" ? "Đã từ chối" : "Chờ duyệt"}
+                      </Pill>
+                    </div>
+                    <p className="mt-1 text-xs text-slate-500">
+                      Người gửi: <b>{s.submitterName}</b> ({s.submitterCode}{s.submitterClass ? ` · ${s.submitterClass}` : ""}) · Tệp: {s.fileName}
+                    </p>
+                    {s.summary && <p className="mt-1 line-clamp-2 text-xs text-slate-600">{s.summary}</p>}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {s.access === "restricted" && isPending && (
+                      <div className="flex items-center gap-1.5 text-xs">
+                        <span className="text-slate-500">Giá mở khóa:</span>
+                        <input
+                          type="number"
+                          min={0}
+                          step={5000}
+                          value={subPrices[s.id] ?? (s.digitalPrice || 20000)}
+                          onChange={(e) => setSubPrices((m) => ({ ...m, [s.id]: e.target.value }))}
+                          className="w-24 rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold"
+                        />
+                        <span className="text-slate-400">đ</span>
+                      </div>
+                    )}
+                    <button onClick={() => onRead(s)} className={`${btnSecondary} !px-3 !py-1.5 !text-xs`}>
+                      <BookOpen size={14} /> Xem trước
+                    </button>
+                    {isPending && (
+                      <>
+                        <button disabled={reviewingId === s.id} onClick={() => reviewSub(s, "APPROVE")} className={`${btnPrimary} !px-3 !py-1.5 !text-xs`}>
+                          <CheckCircle2 size={14} /> Phê duyệt & Xuất bản
+                        </button>
+                        <button disabled={reviewingId === s.id} onClick={() => reviewSub(s, "REJECT")} className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100">
+                          <XCircle size={14} /> Từ chối
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      ) : (
+        <>
       {/* Thanh tìm kiếm, lọc kệ / chuyên ngành & sắp xếp trật tự */}
       <div className="mb-5 flex flex-wrap items-center gap-3 rounded-2xl border border-red-100 bg-white p-4 shadow-sm">
         <div className="relative min-w-56 flex-1">
@@ -218,6 +323,8 @@ export default function BooksManagePage({ onRead }) {
           title={tab === "physical" ? "Chưa có sách giấy nào phù hợp" : "Chưa có tài liệu bản số nào phù hợp"}
           hint="Vào mục Biên mục AI để thêm sách giấy (tải ảnh bìa / nhập thủ công) hoặc tài liệu số (tải file PDF / Word)."
         />
+      )}
+        </>
       )}
 
       {editing && <EditBookModal book={editing} categories={categories} shelves={shelves} onClose={() => setEditing(null)} />}

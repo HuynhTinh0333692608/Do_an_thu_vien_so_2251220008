@@ -1,14 +1,15 @@
-import { useState } from "react";
-import { Banknote, BookCopy, CalendarOff, Clock3, Cpu, FileSpreadsheet, Lock, LockOpen, Pencil, Plus, Save, ScrollText, Trash2, Users } from "lucide-react";
+import { useRef, useState } from "react";
+import { Banknote, BookCopy, CalendarOff, Clock3, Cpu, Download, FileSpreadsheet, Lock, LockOpen, Pencil, Plus, Save, ScrollText, Trash2, Upload, Users } from "lucide-react";
 import { EmptyState, Modal, PageHeader, Pill, StatCard } from "../../components/ui";
 import { useLibrary } from "../../context/libraryContext";
+import { api } from "../../services/api";
 import { formatDate, formatDateTime, formatVND } from "../../utils/helpers";
 import { btnPrimary, btnSecondary, inputCls, labelCls, ROLE_LABEL, ROLE_STYLE, TYPE_LABEL } from "../../utils/styles";
 
 /** Trang quản trị: section = overview | users | shelves | config | logs */
 export default function AdminDashboard({ section }) {
   return (
-    <div className="p-8">
+    <div className="p-4 sm:p-8">
       {section === "overview" && <Overview />}
       {section === "users" && <UsersSection />}
       {section === "shelves" && <ShelvesSection />}
@@ -270,12 +271,34 @@ function LockModal({ user, onClose }) {
 }
 
 function UsersSection() {
-  const { users, currentUser, actions, run } = useLibrary();
+  const { users, currentUser, actions, run, notify } = useLibrary();
   const [q, setQ] = useState("");
   const [roleFilter, setRoleFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
   const [editing, setEditing] = useState(null);
   const [locking, setLocking] = useState(null);
+  const [importing, setImporting] = useState(false);
+  const [importReport, setImportReport] = useState(null);
+  const excelRef = useRef(null);
+
+  const handleImportExcel = async (file) => {
+    if (!file) return;
+    setImporting(true);
+    setImportReport(null);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await api.upload("/admin/users/import-excel", fd);
+      setImportReport(res);
+      notify(res.message, "success");
+      await actions.refresh();
+    } catch (err) {
+      notify(err.message || "Không thể nhập file Excel.", "error");
+    } finally {
+      setImporting(false);
+      if (excelRef.current) excelRef.current.value = "";
+    }
+  };
 
   const list = users.filter((u) => {
     if (roleFilter !== "all" && u.role !== roleFilter) return false;
@@ -287,13 +310,47 @@ function UsersSection() {
     <>
       <PageHeader
         title="Quản lý người dùng (RBAC)"
-        subtitle="Tạo tài khoản Thủ thư/Admin, phân quyền, khóa tài khoản 1–4 tuần và tự động ghi Nhật ký hệ thống."
+        subtitle="Nhập danh sách Sinh viên / Giảng viên / Thủ thư từ file Excel (.xlsx), phân quyền và đình chỉ tài khoản."
         actions={
-          <button onClick={() => setEditing("new")} className={btnPrimary}>
-            <Plus size={16} /> Thêm người dùng
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <input
+              ref={excelRef}
+              type="file"
+              hidden
+              accept=".xlsx,.xlsm,.csv"
+              onChange={(e) => handleImportExcel(e.target.files?.[0])}
+            />
+            <button
+              onClick={() => run(actions.downloadFile("/admin/users/import-template", "Mau_Nhap_Danh_Sach_Nguoi_Dung_DAU.xlsx"))}
+              className={btnSecondary}
+            >
+              <Download size={16} className="text-emerald-600" /> Tải Excel mẫu
+            </button>
+            <button
+              disabled={importing}
+              onClick={() => excelRef.current?.click()}
+              className={btnSecondary}
+            >
+              <Upload size={16} className="text-red-700" /> {importing ? "Đang nhập…" : "Nhập từ Excel (.xlsx)"}
+            </button>
+            <button onClick={() => setEditing("new")} className={btnPrimary}>
+              <Plus size={16} /> Thêm người dùng
+            </button>
+          </div>
         }
       />
+      {importReport && (
+        <div className="mb-4 rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4 text-xs text-emerald-900">
+          <p className="font-bold">{importReport.message}</p>
+          {importReport.errors?.length > 0 && (
+            <ul className="mt-1.5 list-disc pl-5 text-rose-700">
+              {importReport.errors.map((e, i) => (
+                <li key={i}>{e}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
       <div className="mb-4 flex flex-wrap gap-3">
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Tìm theo tên, email, mã…" className={`${inputCls} max-w-sm`} />
         <select value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)} className={`${inputCls} !w-44`}>
@@ -308,8 +365,8 @@ function UsersSection() {
           <option value="locked">Đình chỉ</option>
         </select>
       </div>
-      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <table className="w-full text-sm">
+      <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <table className="w-full min-w-[640px] text-sm">
           <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
             <tr>
               <th className="px-4 py-3">Người dùng</th>

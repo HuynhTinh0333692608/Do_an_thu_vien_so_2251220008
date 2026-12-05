@@ -1,17 +1,19 @@
 import { useEffect, useState } from "react";
-import { Bookmark, Download, LoaderCircle, Lock, MessageSquare, Send, ShieldCheck, Sparkles, TriangleAlert, X } from "lucide-react";
+import { Award, Bookmark, CreditCard, Download, LoaderCircle, Lock, MessageSquare, Send, ShieldCheck, Sparkles, TriangleAlert, X } from "lucide-react";
 import { useLibrary } from "../context/libraryContext";
 import { api } from "../services/api";
-import { ACCESS_META } from "../utils/helpers";
+import { ACCESS_META, formatVND } from "../utils/helpers";
 
-/** Đọc tài liệu số trực tuyến: Dynamic Watermark + Chat with PDF (RAG) + Lưu tiến độ đọc. */
+/** Đọc tài liệu số trực tuyến: Dynamic Watermark + Mở khóa Hạn chế (Mua / 3 bài = 5 lượt) + Chat with PDF (RAG) + Lưu tiến độ đọc. */
 export default function PdfViewerModal({ book, onClose }) {
   const { currentUser, config, actions, notify } = useLibrary();
   const [view, setView] = useState({ status: "loading", url: null, error: "" });
   const [reloadTick, setReloadTick] = useState(0);
+  const [accessInfo, setAccessInfo] = useState(null);
+  const [unlocking, setUnlocking] = useState(false);
   const [page, setPage] = useState(1);
   const [savedPage, setSavedPage] = useState(1);
-  const [chatOpen, setChatOpen] = useState(true);
+  const [chatOpen, setChatOpen] = useState(() => (typeof window !== "undefined" ? window.innerWidth >= 1024 : true));
   const [question, setQuestion] = useState("");
   const [asking, setAsking] = useState(false);
   const [messages, setMessages] = useState([
@@ -23,12 +25,16 @@ export default function PdfViewerModal({ book, onClose }) {
   ]);
 
   const canDownload = book.access === "public";
-  const isRestricted = book.access === "restricted" && currentUser.role === "reader";
+  const isRestrictedPreview = accessInfo ? !accessInfo.unlocked : book.access === "restricted" && currentUser.role === "reader" && currentUser.type !== "lecturer";
   const acc = ACCESS_META[book.access] || ACCESS_META.internal;
 
   useEffect(() => {
     let cancelled = false;
     let objectUrl = null;
+    api
+      .get(`/digital/${book.id}/access-status`)
+      .then((st) => !cancelled && setAccessInfo(st))
+      .catch(() => {});
     actions.getProgress(book.id).then((r) => {
       if (!cancelled && r.ok && r.data?.page) {
         setPage(r.data.page);
@@ -90,6 +96,21 @@ export default function PdfViewerModal({ book, onClose }) {
     }
   };
 
+  const unlockDoc = async (mode) => {
+    if (unlocking) return;
+    setUnlocking(true);
+    try {
+      const r = await api.post(`/digital/${book.id}/unlock`, { mode });
+      notify(r.message, "success");
+      setView({ status: "loading", url: null, error: "" });
+      setReloadTick((t) => t + 1);
+    } catch (e) {
+      notify(e.message, "error");
+    } finally {
+      setUnlocking(false);
+    }
+  };
+
   const iframeSrc = view.url
     ? `${view.url}#page=${savedPage}${canDownload ? "" : "&toolbar=0&navpanes=0"}`
     : "";
@@ -102,7 +123,8 @@ export default function PdfViewerModal({ book, onClose }) {
           <p className="flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
             <ShieldCheck size={13} className="text-emerald-400" />
             {acc.label} · Watermark: {currentUser.code} · {currentUser.email}
-            {isRestricted && <span className="ml-1 rounded bg-sky-500/20 px-2 py-0.5 text-sky-300">Giới hạn {config.restrictedPreviewPages} trang đầu</span>}
+            {isRestrictedPreview && <span className="ml-1 rounded bg-sky-500/20 px-2 py-0.5 text-sky-300">Giới hạn {accessInfo?.limitPages || config.restrictedPreviewPages} trang đầu</span>}
+            {book.access === "restricted" && !isRestrictedPreview && <span className="ml-1 rounded bg-emerald-500/20 px-2 py-0.5 text-emerald-300">Đã mở khóa toàn văn</span>}
           </p>
         </div>
 
@@ -142,6 +164,39 @@ export default function PdfViewerModal({ book, onClose }) {
           <X size={18} />
         </button>
       </div>
+
+      {isRestrictedPreview && accessInfo && (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-500/30 bg-amber-950/70 px-4 py-2.5 text-xs text-amber-100">
+          <div className="flex items-center gap-2">
+            <Award size={16} className="shrink-0 text-amber-400" />
+            <span>
+              Tài liệu <b>Hạn chế</b> (đang xem {accessInfo.limitPages || config.restrictedPreviewPages} trang đầu). Giá mở khóa toàn văn:{" "}
+              <b className="text-amber-300">{formatVND(accessInfo.digitalPrice || 20000)}</b>
+              {accessInfo.credits > 0
+                ? ` · Bạn đang có ${accessInfo.credits} lượt đọc miễn phí!`
+                : ` · Đóng góp thêm ${accessInfo.nextRewardRemaining} tài liệu được duyệt để nhận 5 lượt đọc miễn phí!`}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {accessInfo.credits > 0 && (
+              <button
+                onClick={() => unlockDoc("credit")}
+                disabled={unlocking}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
+              >
+                <Award size={14} /> Dùng 1 lượt miễn phí ({accessInfo.credits})
+              </button>
+            )}
+            <button
+              onClick={() => unlockDoc("purchase")}
+              disabled={unlocking}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 font-bold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+            >
+              <CreditCard size={14} /> Mua đọc toàn văn ({formatVND(accessInfo.digitalPrice || 20000)})
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="flex flex-1 overflow-hidden">
         <div className="flex-1 overflow-hidden">

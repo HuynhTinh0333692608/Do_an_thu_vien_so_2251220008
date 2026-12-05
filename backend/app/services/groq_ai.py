@@ -164,3 +164,34 @@ def chat_with_document(title: str, excerpts: list[dict], question: str) -> str |
     except Exception as exc:  # noqa: BLE001
         log.warning("Groq Chat RAG lỗi: %s", exc)
         return None
+
+
+def summarize_grounded_description(title: str, author: str, description: str) -> str | None:
+    """Biên tập/dịch đoạn mô tả sách thật từ Google Books / Open Library thành 3–4 câu tóm tắt tiếng Việt."""
+    if not config.GROQ_API_KEY or not description:
+        return None
+    prompt = (
+        f'Dựa hoàn toàn vào thông tin mô tả gốc bên dưới của cuốn sách "{title}"'
+        + (f' (tác giả: {author})' if author else "")
+        + ", hãy viết lại thành đoạn tóm tắt nội dung dài 3–4 câu bằng tiếng Việt mạch lạc, chuẩn học thuật thư viện. "
+        "KHÔNG bịa thêm thông tin ngoài mô tả gốc. Chỉ trả về đoạn văn tóm tắt.\n\n"
+        f"MÔ TẢ GỐC:\n{description[:2200]}"
+    )
+    payload = {
+        "model": config.GROQ_TEXT_MODEL,
+        "temperature": 0.15,
+        "max_tokens": 350,
+        "messages": [{"role": "user", "content": prompt}],
+    }
+    try:
+        with httpx.Client(timeout=15.0) as client:
+            r = client.post(
+                GROQ_URL,
+                headers={"Authorization": f"Bearer {config.GROQ_API_KEY}", "Content-Type": "application/json"},
+                json=payload,
+            )
+            r.raise_for_status()
+            return (r.json()["choices"][0]["message"]["content"] or "").strip() or None
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Groq biên tập mô tả lỗi: %s", exc)
+        return None

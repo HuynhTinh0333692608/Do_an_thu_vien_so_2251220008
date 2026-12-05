@@ -10,6 +10,8 @@ python-dotenv>=1.0
 pymupdf>=1.24
 python-docx>=1.1
 pillow>=10.0
+openpyxl>=3.1
+qrcode>=7.4
 # OCR áº£nh bĂ¬a/má»¥c lá»¥c (tĂ¹y chá»n â€“ cáº§n cĂ i thĂªm chÆ°Æ¡ng trĂ¬nh Tesseract OCR trĂªn mĂ¡y):
 pytesseract>=0.3.10
 # Cháº¡y kiá»ƒm thá»­:

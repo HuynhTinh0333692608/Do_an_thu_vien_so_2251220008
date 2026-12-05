@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { BookCopy, BookMarked, BriefcaseBusiness, ChartColumn, ClipboardCheck, ScanText, ScrollText, Search, Settings, Users } from "lucide-react";
+import { BookCopy, BookMarked, BriefcaseBusiness, ChartColumn, CheckCircle2, ClipboardCheck, QrCode, ScanText, ScrollText, Search, Settings, TriangleAlert, Users } from "lucide-react";
 import Header from "./components/Header";
 import PdfViewerModal from "./components/PdfViewerModal";
 import Sidebar from "./components/Sidebar";
 import Toasts from "./components/Toasts";
+import { Modal } from "./components/ui";
 import AuthProvider from "./context/AuthProvider";
 import { useAuth } from "./context/authContext";
 import LibraryProvider from "./context/LibraryProvider";
@@ -18,7 +19,7 @@ import OperationsPage from "./pages/librarian/OperationsPage";
 import CatalogPage from "./pages/reader/CatalogPage";
 import HomePage from "./pages/reader/HomePage";
 import MyLibraryPage from "./pages/reader/MyLibraryPage";
-import { warmupServer } from "./services/api";
+import { api, warmupServer } from "./services/api";
 
 function ReaderPortal() {
   const [page, setPage] = useState("home");
@@ -72,7 +73,7 @@ function LibrarianWorkspace() {
     { id: "search", label: "Tra cứu ngữ nghĩa AI", icon: Search },
   ];
   return (
-    <div className="flex">
+    <div className="flex min-h-screen flex-col lg:flex-row">
       <Sidebar title="Phân hệ Thủ thư" items={items} active={page} onSelect={setPage} />
       <main className="min-w-0 flex-1">
         {page === "circulation" && <CirculationPage />}
@@ -100,7 +101,7 @@ function AdminWorkspace() {
     { id: "search", label: "Tra cứu ngữ nghĩa AI", icon: Search },
   ];
   return (
-    <div className="flex">
+    <div className="flex min-h-screen flex-col lg:flex-row">
       <Sidebar title="Trang Quản trị" items={items} active={section} onSelect={setSection} />
       <main className="min-w-0 flex-1">
         {section === "search" ? <HomePage onRead={setReading} /> : section === "operations" ? <OperationsPage /> : <AdminDashboard section={section} />}
@@ -111,12 +112,45 @@ function AdminWorkspace() {
 }
 
 function Workspace() {
-  const { currentUser } = useLibrary();
+  const { currentUser, actions } = useLibrary();
+  const [qrResult, setQrResult] = useState(null);
+
+  useEffect(() => {
+    const code = sessionStorage.getItem("pending_qr_space");
+    if (!code) return;
+    sessionStorage.removeItem("pending_qr_space");
+    api
+      .post("/operations/spaces/qr-checkin", { spaceCode: code, minutes: 90 })
+      .then((res) => {
+        setQrResult({ ok: true, code, message: res.message, mustReturnEarly: res.mustReturnEarly });
+        actions.refresh();
+      })
+      .catch((err) => {
+        setQrResult({ ok: false, code, message: err.message || "Không thể Check-in mã QR này." });
+      });
+  }, [actions]);
+
   return (
     <div className="min-h-screen bg-[#faf7f7]">
       {currentUser.role === "reader" && <ReaderPortal />}
       {currentUser.role === "librarian" && <LibrarianWorkspace />}
       {currentUser.role === "admin" && <AdminWorkspace />}
+      {qrResult && (
+        <Modal title={`Check-in mã QR tại chỗ — ${qrResult.code}`} onClose={() => setQrResult(null)}>
+          <div className="space-y-4">
+            <div className={`flex items-start gap-3 rounded-xl p-4 text-sm ${qrResult.ok ? (qrResult.mustReturnEarly ? "bg-amber-50 text-amber-900 ring-1 ring-amber-200" : "bg-emerald-50 text-emerald-900 ring-1 ring-emerald-200") : "bg-rose-50 text-rose-900 ring-1 ring-rose-200"}`}>
+              {qrResult.ok ? <CheckCircle2 size={22} className="mt-0.5 shrink-0" /> : <TriangleAlert size={22} className="mt-0.5 shrink-0" />}
+              <div>
+                <p className="font-bold">{qrResult.ok ? "Check-in vị trí thành công!" : "Không thể Check-in vị trí này"}</p>
+                <p className="mt-1 leading-relaxed">{qrResult.message}</p>
+              </div>
+            </div>
+            <button onClick={() => setQrResult(null)} className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-red-700 py-2.5 text-sm font-semibold text-white hover:bg-red-800">
+              <QrCode size={16} /> Đóng thông báo
+            </button>
+          </div>
+        </Modal>
+      )}
       <Toasts />
     </div>
   );
@@ -137,8 +171,16 @@ function Gate() {
 }
 
 export default function App() {
-  // Giữ kết nối ấm với Render Free khi người dùng đang mở trang (ping mỗi 9 phút)
+  // Giữ kết nối ấm với Render Free khi người dùng đang mở trang (ping mỗi 9 phút) + bắt mã QR ?qr_space=PC-01
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const qr = params.get("qr_space");
+    if (qr) {
+      sessionStorage.setItem("pending_qr_space", qr.trim().toUpperCase());
+      params.delete("qr_space");
+      const cleanUrl = window.location.pathname + (params.toString() ? `?${params.toString()}` : "");
+      window.history.replaceState({}, "", cleanUrl);
+    }
     warmupServer();
     const id = setInterval(warmupServer, 9 * 60 * 1000);
     return () => clearInterval(id);
