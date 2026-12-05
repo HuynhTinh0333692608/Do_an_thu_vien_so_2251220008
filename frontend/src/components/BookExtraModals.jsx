@@ -242,11 +242,13 @@ export function QrLabelsModal({ book, onClose }) {
     if (!win) return;
     const cards = items
       .map(
-        (it) => `<div style="border:1px dashed #64748b;padding:10px;text-align:center;width:180px;border-radius:8px;page-break-inside:avoid;">
-          <div style="font-size:10px;font-weight:700;color:#1d4ed8;margin-bottom:4px;">THƯ VIỆN SỐ AI</div>
-          <img src="${it.dataUrl}" style="width:120px;height:120px;" />
-          <div style="font-family:monospace;font-size:13px;font-weight:800;margin-top:4px;">${it.barcode}</div>
+        (it) => `<div style="border:1px dashed #64748b;padding:10px;text-align:center;width:195px;border-radius:8px;page-break-inside:avoid;">
+          <div style="font-size:10px;font-weight:800;color:#b91c1c;margin-bottom:3px;">THƯ VIỆN ĐH KIẾN TRÚC ĐÀ NẴNG</div>
+          ${book.callNumber ? `<div style="display:inline-block;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-family:monospace;font-size:11px;font-weight:800;padding:2px 6px;border-radius:4px;margin-bottom:4px;">${book.callNumber}</div>` : ""}
+          <div><img src="${it.dataUrl}" style="width:116px;height:116px;" /></div>
+          <div style="font-family:monospace;font-size:12px;font-weight:800;margin-top:3px;">${it.barcode}</div>
           <div style="font-size:10px;color:#334155;margin-top:2px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;">${book.title}</div>
+          ${book.isbn ? `<div style="font-family:monospace;font-size:9px;color:#475569;">ISBN: ${book.isbn}</div>` : ""}
           <div style="font-size:9px;color:#64748b;">${book.shelfLabel}</div>
         </div>`,
       )
@@ -259,7 +261,7 @@ export function QrLabelsModal({ book, onClose }) {
 
   return (
     <Modal
-      title={`Tem QR mã cá biệt: ${book.title}`}
+      title={`Tem gáy & QR mã cá biệt: ${book.title}`}
       wide
       onClose={onClose}
       footer={
@@ -273,12 +275,20 @@ export function QrLabelsModal({ book, onClose }) {
         </>
       }
     >
-      <p className="mb-4 text-xs text-slate-500">Mã QR này có thể in dán lên gáy sách hoặc quét trực tiếp bằng chức năng Quét Webcam tại quầy Lưu thông.</p>
+      <p className="mb-4 text-xs text-slate-500">
+        Nhãn gáy thư viện chuẩn gồm <b>Ký hiệu xếp giá (DDC)</b>, <b>Mã cá biệt (ĐKCB)</b>, <b>ISBN</b> và <b>Mã QR</b> để dán gáy sách và quét Webcam tại quầy Lưu thông / Kiểm kê.
+      </p>
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
         {items.map((it) => (
           <div key={it.barcode} className="flex flex-col items-center rounded-xl border border-dashed border-slate-300 bg-slate-50 p-3 text-center">
+            {book.callNumber && (
+              <span className="mb-1 rounded bg-red-50 px-2 py-0.5 font-mono text-[11px] font-extrabold text-red-700 ring-1 ring-red-200">
+                {book.callNumber}
+              </span>
+            )}
             <img src={it.dataUrl} alt={it.barcode} className="h-28 w-28" />
-            <p className="mt-1 font-mono text-sm font-extrabold text-slate-900">{it.barcode}</p>
+            <p className="mt-1 font-mono text-xs font-extrabold text-slate-900">{it.barcode}</p>
+            {book.isbn && <p className="font-mono text-[10px] text-slate-500">ISBN: {book.isbn}</p>}
             <p className="line-clamp-1 text-[11px] text-slate-500">{book.shelfLabel}</p>
           </div>
         ))}

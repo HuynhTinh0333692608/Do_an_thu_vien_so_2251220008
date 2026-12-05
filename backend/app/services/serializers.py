@@ -48,6 +48,8 @@ def book_out(b: Book, staff: bool = False) -> dict:
         "code": f"TV-{b.id:04d}",
         "title": b.title,
         "author": b.author,
+        "isbn": b.isbn or "",
+        "callNumber": b.call_number or "",
         "year": b.publish_year,
         "categoryId": b.category_id,
         "shelfId": b.shelf_id,

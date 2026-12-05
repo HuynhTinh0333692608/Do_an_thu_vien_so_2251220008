@@ -138,9 +138,15 @@ def review_request(
             sh = db.get(Shelf, shelf_id)
             if sh and sh.category_id:
                 cat_id = sh.category_id
+        from ..models import Category
+        from ..services import book_codes
+
+        sh_obj = db.get(Shelf, shelf_id) if shelf_id else None
+        cat_obj = db.get(Category, cat_id) if cat_id else None
         book = Book(
             title=req.title,
             author=req.author or "",
+            call_number=book_codes.build_call_number(cat_obj.name if cat_obj else "", req.author or "", req.publish_year, req.title),
             publish_year=req.publish_year,
             summary=req.reason or f"Sách bổ sung từ phiếu đề xuất DX-{req.id}.",
             category_id=cat_id,
@@ -151,19 +157,24 @@ def review_request(
         )
         db.add(book)
         db.flush()
-        prefix = (data.barcodePrefix or f"DX{req.id}").strip().upper()
         qty = max(1, int(req.quantity or 1))
-        existing_barcodes = {c.upper() for c in db.scalars(select(BookCopy.barcode)).all()}
-        created_codes = []
-        seq = 1
-        while len(created_codes) < qty:
-            code = f"{prefix}-{seq:02d}" if qty > 1 or seq > 1 else prefix
-            seq += 1
-            if code.upper() in existing_barcodes:
-                continue
-            existing_barcodes.add(code.upper())
-            db.add(BookCopy(book_id=book.id, barcode=code, status="AVAILABLE"))
-            created_codes.append(code)
+        if (data.barcodePrefix or "").strip():
+            prefix = data.barcodePrefix.strip().upper()
+            existing_barcodes = {c.upper() for c in db.scalars(select(BookCopy.barcode)).all()}
+            created_codes = []
+            seq = 1
+            while len(created_codes) < qty:
+                code = f"{prefix}-{seq:02d}" if qty > 1 or seq > 1 else prefix
+                seq += 1
+                if code.upper() in existing_barcodes:
+                    continue
+                existing_barcodes.add(code.upper())
+                db.add(BookCopy(book_id=book.id, barcode=code, status="AVAILABLE"))
+                created_codes.append(code)
+        else:
+            created_codes = book_codes.generate_next_barcodes(db, cat_obj.name if cat_obj else "", sh_obj.code if sh_obj else "", qty)
+            for code in created_codes:
+                db.add(BookCopy(book_id=book.id, barcode=code, status="AVAILABLE"))
         req.created_book_id = book.id
         created_msg = f" Đã tự động nhập kho thành đầu sách TV-{book.id:04d} ({qty} bản: {', '.join(created_codes[:5])}{'…' if len(created_codes) > 5 else ''})."
 

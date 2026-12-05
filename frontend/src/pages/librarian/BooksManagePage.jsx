@@ -100,7 +100,7 @@ export default function BooksManagePage({ onRead }) {
       if (catFilter !== "all" && String(b.categoryId || "") !== catFilter) return false;
       if (tab === "physical" && shelfFilter !== "all" && String(b.shelfId || "") !== shelfFilter) return false;
       if (!q.trim()) return true;
-      return `${b.code} ${b.title} ${b.author} ${b.shelfLabel || ""}`.toLowerCase().includes(q.toLowerCase());
+      return `${b.code} ${b.isbn || ""} ${b.callNumber || ""} ${b.title} ${b.author} ${b.shelfLabel || ""}`.toLowerCase().includes(q.toLowerCase());
     });
 
     const sorted = [...filtered];
@@ -418,6 +418,8 @@ function EditBookModal({ book, categories, shelves, onClose }) {
   const [f, setF] = useState({
     title: book.title,
     author: book.author || "",
+    isbn: book.isbn || "",
+    callNumber: book.callNumber || "",
     year: book.year ? String(book.year) : "",
     summary: book.summary || "",
     categoryId: book.categoryId || "",
@@ -431,6 +433,8 @@ function EditBookModal({ book, categories, shelves, onClose }) {
       actions.updateBook(book.id, {
         title: f.title,
         author: f.author,
+        isbn: f.isbn,
+        callNumber: f.callNumber,
         year: f.year ? Number(f.year) : null,
         summary: f.summary,
         categoryId: f.categoryId ? Number(f.categoryId) : null,
@@ -472,6 +476,16 @@ function EditBookModal({ book, categories, shelves, onClose }) {
           <div>
             <label className={labelCls}>Năm</label>
             <input type="number" value={f.year} onChange={(e) => set("year", e.target.value)} className={inputCls} />
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-4">
+          <div>
+            <label className={labelCls}>Mã ISBN</label>
+            <input value={f.isbn} onChange={(e) => set("isbn", e.target.value)} placeholder="VD: 9786043..." className={`${inputCls} font-mono`} />
+          </div>
+          <div>
+            <label className={labelCls}>Ký hiệu xếp giá (DDC)</label>
+            <input value={f.callNumber} onChange={(e) => set("callNumber", e.target.value)} placeholder="VD: 006.3 NGU 2024" className={`${inputCls} font-mono font-bold`} />
           </div>
         </div>
         <div>
@@ -541,6 +555,20 @@ function CopiesModal({ book, onClose }) {
       setRaw("");
     }
   };
+  const genNext = async () => {
+    try {
+      const qs = new URLSearchParams();
+      if (book.categoryId) qs.set("category_id", String(book.categoryId));
+      if (book.shelfId) qs.set("shelf_id", String(book.shelfId));
+      qs.set("copies", "1");
+      const r = await api.get(`/books/next-barcode?${qs.toString()}`);
+      if (r.barcodes?.[0]) {
+        setRaw((prev) => (prev.trim() ? `${prev.trim()}, ${r.barcodes[0]}` : r.barcodes[0]));
+      }
+    } catch {
+      /* bỏ qua */
+    }
+  };
   return (
     <>
       <Modal
@@ -559,8 +587,11 @@ function CopiesModal({ book, onClose }) {
           </>
         }
       >
-      <form onSubmit={add} className="mb-4 flex gap-2">
-        <input value={raw} onChange={(e) => setRaw(e.target.value)} placeholder="Mã cá biệt, cách nhau bằng dấu phẩy (VD: TV-010-01, TV-010-02)" className={inputCls} />
+      <form onSubmit={add} className="mb-4 flex flex-wrap gap-2">
+        <input value={raw} onChange={(e) => setRaw(e.target.value)} placeholder="Mã cá biệt (VD: DAU-CNTT-K01-0001)" className={`${inputCls} min-w-48 flex-1 font-mono text-xs`} />
+        <button type="button" onClick={genNext} className={`${btnSecondary} !text-xs`}>
+          Tự sinh mã
+        </button>
         <button type="submit" className={btnPrimary}>
           <Plus size={16} /> Thêm
         </button>

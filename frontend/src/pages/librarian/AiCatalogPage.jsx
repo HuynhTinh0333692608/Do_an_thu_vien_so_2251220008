@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { CheckCircle2, Cpu, FileText, FileUp, Image as ImageIcon, LoaderCircle, RotateCcw, ScanText, Sparkles, Tags, TriangleAlert } from "lucide-react";
 import { PageHeader } from "../../components/ui";
 import { useLibrary } from "../../context/libraryContext";
+import { api } from "../../services/api";
 import { btnPrimary, btnSecondary, inputCls, labelCls } from "../../utils/styles";
 
 const STEPS = [
@@ -106,12 +107,14 @@ export default function AiCatalogPage() {
     setForm({
       title: d.title || "",
       author: d.author || "",
+      isbn: d.isbn || "",
+      callNumber: d.callNumber || "",
       year: d.year ? String(d.year) : "",
       summary: d.summary || "",
       categoryId: d.categoryId || categories[0]?.id || "",
       shelfId: firstShelf,
       hasPhysical: f.type.startsWith("image/"),
-      barcode: "",
+      barcode: d.suggestedBarcode || "",
       copies: 1,
       price: "",
       access: "internal",
@@ -142,12 +145,41 @@ export default function AiCatalogPage() {
     );
   const ring = (key) => (lowConf(key) ? "!border-amber-400 !bg-amber-50/50" : "");
 
-  const barcodes =
-    form?.hasPhysical && form.barcode.trim()
-      ? Array.from({ length: Math.max(1, Number(form.copies) || 1) }, (_, i) =>
-          Number(form.copies) > 1 ? `${form.barcode.trim()}-${String(i + 1).padStart(2, "0")}` : form.barcode.trim(),
-        )
-      : [];
+  const generateStandardCodes = async () => {
+    if (!form) return;
+    try {
+      const qs = new URLSearchParams();
+      if (form.categoryId) qs.set("category_id", String(form.categoryId));
+      if (form.shelfId) qs.set("shelf_id", String(form.shelfId));
+      qs.set("copies", "1");
+      if (form.author) qs.set("author", form.author);
+      if (form.year) qs.set("year", String(form.year));
+      if (form.title) qs.set("title", form.title);
+      const r = await api.get(`/books/next-barcode?${qs.toString()}`);
+      setForm((f) => ({
+        ...f,
+        barcode: r.barcodes?.[0] || f.barcode,
+        callNumber: r.callNumber || f.callNumber,
+      }));
+    } catch {
+      /* bỏ qua */
+    }
+  };
+
+  const barcodes = (() => {
+    if (!form?.hasPhysical || !form.barcode.trim()) return [];
+    const base = form.barcode.trim();
+    const n = Math.max(1, Number(form.copies) || 1);
+    if (n === 1) return [base];
+    const m = base.match(/^(.*?)(\d+)$/);
+    if (m) {
+      const prefix = m[1];
+      const start = parseInt(m[2], 10);
+      const width = m[2].length;
+      return Array.from({ length: n }, (_, i) => `${prefix}${String(start + i).padStart(width, "0")}`);
+    }
+    return Array.from({ length: n }, (_, i) => `${base}-${String(i + 1).padStart(2, "0")}`);
+  })();
 
   const publish = async () => {
     if (!form.title.trim()) return run({ ok: false, message: "Vui lòng nhập Nhan đề." });
@@ -158,6 +190,8 @@ export default function AiCatalogPage() {
     const fd = new FormData();
     fd.append("title", form.title.trim());
     fd.append("author", form.author.trim());
+    if (form.isbn?.trim()) fd.append("isbn", form.isbn.trim());
+    if (form.callNumber?.trim()) fd.append("call_number", form.callNumber.trim());
     if (form.year) fd.append("year", form.year);
     fd.append("summary", form.summary.trim());
     if (form.categoryId) fd.append("category_id", String(form.categoryId));
@@ -356,6 +390,21 @@ export default function AiCatalogPage() {
                   <input type="number" value={form.year} onChange={(e) => set("year", e.target.value)} className={`${inputCls} ${ring("year")}`} />
                 </div>
               </div>
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className={labelCls}>Mã ISBN (10 / 13 số)</label>
+                  <input value={form.isbn || ""} onChange={(e) => set("isbn", e.target.value)} placeholder="VD: 9786043123456" className={`${inputCls} font-mono`} />
+                </div>
+                <div>
+                  <div className="mb-1 flex items-center justify-between">
+                    <label className={`${labelCls} !mb-0`}>Ký hiệu xếp giá (DDC)</label>
+                    <button type="button" onClick={generateStandardCodes} className="text-[11px] font-bold text-red-700 hover:underline">
+                      Tự sinh mã chuẩn
+                    </button>
+                  </div>
+                  <input value={form.callNumber || ""} onChange={(e) => set("callNumber", e.target.value)} placeholder="VD: 006.3 NGU 2024" className={`${inputCls} font-mono font-bold`} />
+                </div>
+              </div>
               <div>
                 <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
                   <label className={`${labelCls} !mb-0`}>Tóm tắt {confBadge("summary")}</label>
@@ -411,13 +460,18 @@ export default function AiCatalogPage() {
 
               {!isDocument ? (
                 <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4">
-                  <p className="mb-3 text-sm font-bold text-emerald-900">
-                    Sách giấy truyền thống (có đặt lịch mượn bản giấy — không có bản đọc số)
-                  </p>
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-sm font-bold text-emerald-900">
+                      Sách giấy truyền thống (có đặt lịch mượn bản giấy — không có bản đọc số)
+                    </p>
+                    <button type="button" onClick={generateStandardCodes} className="rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-emerald-700">
+                      Tự sinh mã ĐKCB chuẩn
+                    </button>
+                  </div>
                   <div className="grid grid-cols-3 gap-4">
                     <div>
-                      <label className={labelCls}>Mã cá biệt (Barcode)</label>
-                      <input value={form.barcode} onChange={(e) => set("barcode", e.target.value)} placeholder="VD: TV-001" className={inputCls} />
+                      <label className={labelCls}>Mã cá biệt (ĐKCB)</label>
+                      <input value={form.barcode} onChange={(e) => set("barcode", e.target.value)} placeholder="DAU-CNTT-K01-0001" className={`${inputCls} font-mono text-xs`} />
                     </div>
                     <div>
                       <label className={labelCls}>Số bản</label>

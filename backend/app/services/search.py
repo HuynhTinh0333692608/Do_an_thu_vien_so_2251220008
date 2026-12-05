@@ -63,7 +63,7 @@ def keyword_search(books: list[Book], query: str, category_names: dict[int, str]
     out = []
     for b in books:
         hay = fold(
-            f"{b.title} {b.author} {b.publish_year or ''} {category_names.get(b.category_id or 0, '')} "
+            f"TV-{b.id:04d} {b.isbn or ''} {b.call_number or ''} {b.title} {b.author} {b.publish_year or ''} {category_names.get(b.category_id or 0, '')} "
             + " ".join(c.barcode for c in b.copies)
         )
         if all(t in hay for t in tokens):

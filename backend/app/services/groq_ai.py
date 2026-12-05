@@ -59,6 +59,7 @@ def analyze_book_cover_image(image_path: Path, category_names: list[str]) -> dic
         "{\n"
         '  "title": "Tên đầy đủ của cuốn sách (đọc chính xác tiếng Việt có dấu hoặc tiếng Anh trên bìa)",\n'
         '  "author": "Tên tác giả (nếu có trên bìa hoặc bạn biết chắc chắn về cuốn sách này, nếu không rõ để chuỗi rỗng)",\n'
+        '  "isbn": "Mã ISBN (10 hoặc 13 số nếu in trên bìa, không rõ để chuỗi rỗng)",\n'
         '  "year": 2022 hoặc null nếu không xác định được năm xuất bản,\n'
         '  "summary": "Tóm tắt nội dung chính của cuốn sách khoảng 3-4 câu bằng tiếng Việt rõ ràng, mạch lạc, phù hợp mô tả trên thư viện đại học.",\n'
         '  "category": "Chọn đúng 1 tên chuyên ngành phù hợp nhất từ danh sách trên",\n'

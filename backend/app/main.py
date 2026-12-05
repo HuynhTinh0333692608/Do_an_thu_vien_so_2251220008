@@ -41,6 +41,8 @@ _MIGRATIONS = [
     ("categories", "parent_id", "INT NULL"),
     ("shelves", "aisle", "VARCHAR(30) NOT NULL DEFAULT ''"),
     ("books", "is_visible", "BOOLEAN NOT NULL DEFAULT 1"),
+    ("books", "isbn", "VARCHAR(32) NOT NULL DEFAULT ''"),
+    ("books", "call_number", "VARCHAR(60) NOT NULL DEFAULT ''"),
     ("books", "digital_price", "INT NOT NULL DEFAULT 0"),
     ("books", "page_count", "INT NOT NULL DEFAULT 0"),
     ("books", "submitted_by_id", "INT NULL"),

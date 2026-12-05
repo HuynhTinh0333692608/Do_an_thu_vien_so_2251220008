@@ -61,6 +61,8 @@ class Book(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     title: Mapped[str] = mapped_column(String(300), index=True)
     author: Mapped[str] = mapped_column(String(250), default="")
+    isbn: Mapped[str] = mapped_column(String(32), default="", index=True)
+    call_number: Mapped[str] = mapped_column(String(60), default="", index=True)
     publish_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
     summary: Mapped[str] = mapped_column(Text, default="")
     category_id: Mapped[int | None] = mapped_column(ForeignKey("categories.id"), nullable=True)

@@ -72,12 +72,21 @@ def _search_google_books(title: str, author: str = "") -> dict | None:
         if desc:
             sc += 0.12
         if sc >= 0.45 and (best is None or sc > best[0]):
+            isbns = vi.get("industryIdentifiers") or []
+            isbn_val = ""
+            for ident in isbns:
+                if ident.get("type") == "ISBN_13" and ident.get("identifier"):
+                    isbn_val = str(ident["identifier"]).strip()
+                    break
+            if not isbn_val and isbns:
+                isbn_val = str(isbns[0].get("identifier") or "").strip()
             best = (
                 sc,
                 {
                     "source": "google_books",
                     "title": c_title,
                     "author": c_authors,
+                    "isbn": isbn_val[:32],
                     "year": _extract_year(vi.get("publishedDate")),
                     "description": desc[:2500],
                     "infoLink": vi.get("infoLink") or "",

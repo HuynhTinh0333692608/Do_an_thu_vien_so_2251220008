@@ -13,7 +13,7 @@ from .. import config
 from ..database import get_db
 from ..deps import ensure_active, get_current_user, require_roles
 from ..models import Book, BookCopy, BookReview, BorrowRecord, Category, Favorite, Holiday, Reservation, SearchHistory, Shelf, User
-from ..services import ai_extract, book_lookup, groq_ai, search
+from ..services import ai_extract, book_codes, book_lookup, groq_ai, search
 from ..services.audit import write_log
 from ..services.notifications import push_notification
 from ..services.serializers import book_out, ms
@@ -230,10 +230,12 @@ async def analyze(
 
     result = ai_extract.infer_metadata(text, info, file.filename or "", categories, shelves, cfg["confidenceThreshold"])
 
+    isbn_val = ""
     if groq_data:
         g_title = str(groq_data.get("title") or "").strip()
         g_author = str(groq_data.get("author") or "").strip()
         g_summary = str(groq_data.get("summary") or "").strip()
+        isbn_val = str(groq_data.get("isbn") or "").strip()[:32]
         g_year = groq_data.get("year")
         try:
             g_year = int(g_year) if g_year is not None and str(g_year).strip().isdigit() else None
@@ -275,6 +277,8 @@ async def analyze(
     if is_image and result.get("title"):
         looked = book_lookup.lookup_book_metadata(result["title"], result.get("author") or "")
         if looked:
+            if not isbn_val and looked.get("isbn"):
+                isbn_val = str(looked["isbn"])[:32]
             if not result.get("author") and looked.get("author"):
                 result["author"] = looked["author"][:200]
                 result["confidence"]["author"] = 0.93
@@ -299,8 +303,16 @@ async def analyze(
             notes.append("Không tìm thấy đầu sách trên Google Books — sử dụng tóm tắt AI suy diễn từ ảnh bìa.")
         result["lowConfidence"] = any(v < cfg["confidenceThreshold"] for v in result["confidence"].values())
 
+    cat_obj = next((c for c in categories if c.id == result.get("categoryId")), None)
+    shelf_obj = next((s for s in shelves if s.id == result.get("shelfId")), None)
+    call_no = book_codes.build_call_number(cat_obj.name if cat_obj else "", result.get("author") or "", result.get("year"), result.get("title") or "")
+    suggested_barcodes = book_codes.generate_next_barcodes(db, cat_obj.name if cat_obj else "", shelf_obj.code if shelf_obj else "", 1)
+
     result.update(
         {
+            "isbn": isbn_val,
+            "callNumber": call_no,
+            "suggestedBarcode": suggested_barcodes[0] if suggested_barcodes else "",
             "rawText": text[:1800],
             "textLength": len(text),
             "fileKind": "image" if is_image else "document",
@@ -325,10 +337,31 @@ def _parse_barcodes(raw: str) -> list[str]:
     return out
 
 
+@router.get("/books/next-barcode")
+def next_barcode(
+    category_id: int | None = None,
+    shelf_id: int | None = None,
+    copies: int = 1,
+    author: str = "",
+    year: int | None = None,
+    title: str = "",
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles(*STAFF)),
+):
+    """Sinh tự động mã cá biệt chuẩn `DAU-<NGANH>-<KE>-<STT>` (không trùng) và Ký hiệu xếp giá DDC."""
+    cat = db.get(Category, category_id) if category_id else None
+    sh = db.get(Shelf, shelf_id) if shelf_id else None
+    barcodes = book_codes.generate_next_barcodes(db, cat.name if cat else "", sh.code if sh else "", copies)
+    call_no = book_codes.build_call_number(cat.name if cat else "", author, year, title)
+    return {"barcodes": barcodes, "callNumber": call_no}
+
+
 @router.post("/books", status_code=201)
 async def publish_book(
     title: str = Form(...),
     author: str = Form(""),
+    isbn: str = Form(""),
+    call_number: str = Form(""),
     year: int | None = Form(None),
     summary: str = Form(""),
     category_id: int | None = Form(None),
@@ -396,9 +429,13 @@ async def publish_book(
             csize = await _save_upload(cover, cdest)
             if csize <= 10 * 1024 * 1024:
                 cover_blob = cdest.read_bytes()
+        cat_obj = db.get(Category, category_id) if category_id else None
+        final_call_no = call_number.strip()[:60] or book_codes.build_call_number(cat_obj.name if cat_obj else "", author, year, title)
         book = Book(
             title=title[:300],
             author=author.strip()[:250],
+            isbn=isbn.strip()[:32],
+            call_number=final_call_no,
             publish_year=year,
             summary=summary.strip(),
             category_id=category_id,
@@ -432,6 +469,8 @@ async def publish_book(
 class BookUpdate(BaseModel):
     title: str
     author: str = ""
+    isbn: str | None = None
+    callNumber: str | None = None
     year: int | None = None
     summary: str = ""
     categoryId: int | None = None
@@ -452,6 +491,10 @@ def update_book(book_id: int, data: BookUpdate, db: Session = Depends(get_db), u
     if data.access is not None and data.access not in ACCESS_LEVELS:
         raise HTTPException(400, "Cấp độ truy cập không hợp lệ.")
     b.title, b.author, b.publish_year, b.summary = data.title.strip(), data.author.strip(), data.year, data.summary.strip()
+    if data.isbn is not None:
+        b.isbn = data.isbn.strip()[:32]
+    if data.callNumber is not None:
+        b.call_number = data.callNumber.strip()[:60]
     b.category_id = data.categoryId
     if b.copies or data.shelfId:
         b.shelf_id, b.price = data.shelfId, data.price
