@@ -8,6 +8,7 @@ import { ACCESS_META } from "../utils/helpers";
 export default function PdfViewerModal({ book, onClose }) {
   const { currentUser, config, actions, notify } = useLibrary();
   const [view, setView] = useState({ status: "loading", url: null, error: "" });
+  const [reloadTick, setReloadTick] = useState(0);
   const [page, setPage] = useState(1);
   const [savedPage, setSavedPage] = useState(1);
   const [chatOpen, setChatOpen] = useState(true);
@@ -49,7 +50,7 @@ export default function PdfViewerModal({ book, onClose }) {
       window.removeEventListener("keydown", onKey);
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [actions, book.id, onClose]);
+  }, [actions, book.id, onClose, reloadTick]);
 
   const saveBookmark = async () => {
     const p = Math.max(1, Number(page) || 1);
@@ -153,6 +154,15 @@ export default function PdfViewerModal({ book, onClose }) {
             <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-slate-300">
               <TriangleAlert size={36} className="text-amber-400" />
               <p className="max-w-md text-sm">{view.error}</p>
+              <button
+                onClick={() => {
+                  setView({ status: "loading", url: null, error: "" });
+                  setReloadTick((t) => t + 1);
+                }}
+                className="mt-1 rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-500"
+              >
+                Thử tải lại tài liệu
+              </button>
             </div>
           )}
           {view.status === "ready" && <iframe key={savedPage} title={book.title} src={iframeSrc} className="h-full w-full bg-white" />}

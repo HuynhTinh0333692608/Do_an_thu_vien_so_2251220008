@@ -52,8 +52,16 @@ def _check_rate_limit(user_id: int) -> None:
     q.append(now)
 
 
-def _extract_elem_images(elem, doc_part, img_dir: Path, counter: list[int], max_w_pt: int = 470) -> list[str]:
-    """Trích xuất tất cả ảnh nhúng (<a:blip> / <v:imagedata>) trong 1 phần tử XML của Word."""
+def _extract_elem_images(
+    elem,
+    doc_part,
+    img_dir: Path,
+    counter: list[int],
+    cache: dict[str, tuple[str, int, int]],
+    max_w_pt: int = 460,
+    max_h_pt: int = 480,
+) -> list[str]:
+    """Trích xuất ảnh nhúng (<a:blip> / <v:imagedata>), thu gọn & nén JPEG để tránh tràn RAM trên Render."""
     rids: list[str] = []
     for node in elem.iter():
         tag = node.tag.rsplit("}", 1)[-1]
@@ -68,44 +76,70 @@ def _extract_elem_images(elem, doc_part, img_dir: Path, counter: list[int], max_
 
     tags: list[str] = []
     for rid in rids:
-        part = doc_part.related_parts.get(rid)
-        if not part:
-            continue
-        try:
-            img = Image.open(io.BytesIO(part.blob))
-            if img.mode not in ("RGB", "RGBA"):
-                img = img.convert("RGB")
-            w_px, h_px = img.size
-            # Quy đổi kích thước hiển thị phù hợp khổ A4 (tối đa max_w_pt)
-            disp_w = min(max_w_pt, max(80, int(w_px * 0.72)))
-            disp_h = max(40, int(disp_w * (h_px / max(1, w_px))))
-            if disp_h > 620:
-                scale = 620 / disp_h
-                disp_w = int(disp_w * scale)
-                disp_h = 620
-            fname = f"img_{counter[0]}.png"
-            counter[0] += 1
-            img.save(img_dir / fname, format="PNG")
-            tags.append(f'<div class="img-box"><img src="{fname}" width="{disp_w}" height="{disp_h}" /></div>')
-        except Exception:  # noqa: BLE001
-            continue
+        cached = cache.get(rid)
+        if cached:
+            fname, w_px, h_px = cached
+        else:
+            part = doc_part.related_parts.get(rid)
+            if not part:
+                continue
+            try:
+                img = Image.open(io.BytesIO(part.blob))
+                if img.mode in ("RGBA", "LA", "P"):
+                    bg = Image.new("RGB", img.size, (255, 255, 255))
+                    rgba = img.convert("RGBA")
+                    bg.paste(rgba, mask=rgba.split()[-1])
+                    img = bg
+                elif img.mode != "RGB":
+                    img = img.convert("RGB")
+                if img.width > 840:
+                    ratio = 840 / img.width
+                    img = img.resize((840, max(1, int(img.height * ratio))), Image.LANCZOS)
+                w_px, h_px = img.size
+                fname = f"img_{counter[0]}.jpg"
+                counter[0] += 1
+                img.save(img_dir / fname, format="JPEG", quality=78, optimize=True)
+                cache[rid] = (fname, w_px, h_px)
+            except Exception:  # noqa: BLE001
+                continue
+
+        disp_w = min(max_w_pt, max(80, int(w_px * 0.65)))
+        disp_h = max(40, int(disp_w * (h_px / max(1, w_px))))
+        if disp_h > max_h_pt:
+            scale = max_h_pt / disp_h
+            disp_w = max(40, int(disp_w * scale))
+            disp_h = max_h_pt
+        tags.append(f'<div class="img-box"><img src="{fname}" width="{disp_w}" height="{disp_h}" /></div>')
     return tags
 
 
-def _docx_to_pdf_bytes(path, title: str, max_pages: int | None = None) -> bytes:
-    """Chuyển tệp Word (.docx) — bao gồm cả văn bản, bảng biểu VÀ ảnh nhúng — sang PDF nhiều trang (A4)."""
+def _docx_to_pdf_bytes(path: Path, title: str, max_pages: int | None = None) -> bytes:
+    """Chuyển tệp Word (.docx) — văn bản, bảng biểu & ảnh nhúng — sang PDF A4, có cache trên đĩa."""
+    cache_tag = f"p{max_pages}" if max_pages is not None else "all"
+    cache_path = path.parent / f"{path.stem}.render_{cache_tag}.pdf"
+    if cache_path.exists() and cache_path.stat().st_size > 0:
+        return cache_path.read_bytes()
+
     d = docx.Document(str(path))
     parts: list[str] = []
     counter = [0]
+    img_cache: dict[str, tuple[str, int, int]] = {}
+    hard_limit = max_pages if max_pages is not None else 150
+    # Với chế độ xem giới hạn (VD: 10 trang đầu), dừng parse sớm khi đã đủ nội dung (~4500 ký tự/trang)
+    approx_chars = 0
+    char_budget = max_pages * 4500 if max_pages is not None else None
 
     with tempfile.TemporaryDirectory() as tmp:
         img_dir = Path(tmp)
         for child in d.element.body.iterchildren():
+            if char_budget is not None and approx_chars >= char_budget:
+                break
             tag = child.tag.rsplit("}", 1)[-1]
             if tag == "p":
                 para = docx.text.paragraph.Paragraph(child, d)
                 text = para.text.strip()
                 if text:
+                    approx_chars += len(text) + 40
                     style = (para.style.name or "").lower() if para.style else ""
                     escaped = html.escape(text)
                     if "heading 1" in style or "title" in style:
@@ -116,19 +150,31 @@ def _docx_to_pdf_bytes(path, title: str, max_pages: int | None = None) -> bytes:
                         parts.append(f"<h3>{escaped}</h3>")
                     else:
                         parts.append(f"<p>{escaped}</p>")
-                parts.extend(_extract_elem_images(child, d.part, img_dir, counter))
+                img_tags = _extract_elem_images(child, d.part, img_dir, counter, img_cache)
+                if img_tags:
+                    approx_chars += len(img_tags) * 1800
+                    parts.extend(img_tags)
             elif tag == "tbl":
                 tbl = docx.table.Table(child, d)
-                rows_html = []
+                # Chia nhỏ bảng lớn thành từng khối 8 dòng để tránh lỗi vòng lặp vô hạn của fitz.Story
+                chunk: list[str] = []
                 for r in tbl.rows:
                     cells_html = []
                     for c in r.cells:
-                        c_txt = html.escape(c.text.strip())
-                        c_imgs = "".join(_extract_elem_images(c._tc, d.part, img_dir, counter, max_w_pt=200))
+                        c_txt = html.escape(c.text.strip()[:800])
+                        approx_chars += len(c_txt) + 15
+                        c_imgs = "".join(
+                            _extract_elem_images(
+                                c._tc, d.part, img_dir, counter, img_cache, max_w_pt=180, max_h_pt=180
+                            )
+                        )
                         cells_html.append(f"<td>{c_txt}{c_imgs}</td>")
-                    rows_html.append(f"<tr>{''.join(cells_html)}</tr>")
-                if rows_html:
-                    parts.append(f"<table>{''.join(rows_html)}</table>")
+                    chunk.append(f"<tr>{''.join(cells_html)}</tr>")
+                    if len(chunk) >= 8:
+                        parts.append(f"<table>{''.join(chunk)}</table>")
+                        chunk = []
+                if chunk:
+                    parts.append(f"<table>{''.join(chunk)}</table>")
 
         if not parts:
             parts.append(f"<h1>{html.escape(title)}</h1><p>(Tài liệu Word không có nội dung hiển thị.)</p>")
@@ -140,16 +186,20 @@ def _docx_to_pdf_bytes(path, title: str, max_pages: int | None = None) -> bytes:
         where = mediabox + (48, 50, -48, -50)
         more = 1
         page_count = 0
-        while more:
-            if max_pages is not None and page_count >= max_pages:
-                break
+        while more and page_count < hard_limit:
             dev = writer.begin_page(mediabox)
             more, _ = story.place(where)
             story.draw(dev)
             writer.end_page()
             page_count += 1
         writer.close()
-        return buf.getvalue()
+        pdf_bytes = buf.getvalue()
+
+    try:
+        cache_path.write_bytes(pdf_bytes)
+    except OSError:
+        pass
+    return pdf_bytes
 
 
 def _apply_watermark(src: fitz.Document, text: str, max_pages: int | None = None) -> bytes:
