@@ -214,17 +214,32 @@ def build_users_template_xlsx() -> bytes:
         cell.font = hdr_font
         cell.alignment = Alignment(horizontal="center", vertical="center")
 
-    sample_rows = [
-        ["2251220008", "Huỳnh Tỉnh", "2251220008@dau.edu.vn", "reader", "student", "22CT1", "", "dau@123", 1],
-        ["2251220001", "Nguyễn Văn An", "2251220001@dau.edu.vn", "reader", "student", "22CT1", "", "dau@123", 1],
-        ["2251220002", "Trần Thị Bảo Ngọc", "2251220002@dau.edu.vn", "reader", "student", "22CT2", "", "dau@123", 1],
-        ["2251220003", "Lê Hoàng Minh", "2251220003@dau.edu.vn", "reader", "student", "22CT3", "", "dau@123", 1],
-        ["GV001", "ThS. Nguyễn Tất Phú Cường", "gv001@dau.edu.vn", "reader", "lecturer", "", "Công nghệ phần mềm", "GV@123", 1],
-        ["GV002", "TS. Trần Văn Khoa", "gv002@dau.edu.vn", "reader", "lecturer", "", "Trí tuệ nhân tạo", "GV@123", 1],
-        ["TT001", "Thủ thư Thư viện DAU", "thuthu@dau.edu.vn", "librarian", "staff", "", "Phòng Thư viện", "ThuThu@DAU2026", 0],
-    ]
-    for row in sample_rows:
-        ws.append(row)
+    from ..services.seed_users import (
+        LECTURER_DEFAULT_PW,
+        LIBRARIAN_CODE,
+        LIBRARIAN_EMAIL,
+        LIBRARIAN_NAME,
+        LIBRARIAN_PASSWORD,
+        STUDENT_DEFAULT_PW,
+        _CLASSES,
+        _LECTURERS,
+        _student_name,
+    )
+
+    # 1. 100 Sinh viên (2251220001..2251220100, lớp 22CT1..22CT5)
+    for i in range(1, 101):
+        code = f"225122{i:04d}"
+        name = "Huỳnh Tỉnh" if i == 8 else _student_name(i)
+        cls_name = "22CT1" if i == 8 else _CLASSES[(i - 1) % len(_CLASSES)]
+        ws.append([code, name, f"{code}@dau.edu.vn", "reader", "student", cls_name, "", STUDENT_DEFAULT_PW, 1])
+
+    # 2. 20 Giảng viên (GV001..GV020)
+    for idx, (code, name, subject) in enumerate(_LECTURERS):
+        gv_name = "ThS. Nguyễn Tất Phú Cường" if idx == 0 else name
+        ws.append([code, gv_name, f"{code.lower()}@dau.edu.vn", "reader", "lecturer", "", subject, LECTURER_DEFAULT_PW, 1])
+
+    # 3. 1 Thủ thư riêng (TT001)
+    ws.append([LIBRARIAN_CODE, LIBRARIAN_NAME, LIBRARIAN_EMAIL, "librarian", "staff", "", "Phòng Thư viện", LIBRARIAN_PASSWORD, 0])
 
     widths = [15, 28, 28, 12, 15, 10, 24, 18, 22]
     for idx, w in enumerate(widths, 1):
@@ -302,6 +317,9 @@ async def import_users_excel(
 
     created = updated = skipped = 0
     errors: list[str] = []
+    pw_hash_cache: dict[str, str] = {}
+    existing_by_code = {u.code.upper(): u for u in db.scalars(select(User)).all()}
+    existing_emails = {u.email.lower(): u.id for u in existing_by_code.values()}
 
     for idx, row in enumerate(rows_data, start=2):
         code = _pick(row, "maso", "code", "mssv", "magv", "manv", "manguoidung").upper()
@@ -337,33 +355,38 @@ async def import_users_excel(
         raw_must = _fold_hdr(_pick(row, "batdoimatkhaulanau", "batdoimatkhaulandau", "mustchangepassword", "doimatkhau"))
         must_change = raw_must in ("1", "true", "yes", "co", "x") if raw_must else (role == "reader")
 
-        existing = db.scalar(select(User).where(func.upper(User.code) == code))
+        existing = existing_by_code.get(code)
         if existing:
             existing.full_name = name[:150]
             existing.role = role if existing.id != me.id else existing.role
             existing.user_type = _normalize_type(existing.role, utype)
             existing.class_name = class_name[:50]
             existing.subject = subject[:120]
-            if not db.scalar(select(User).where(User.email == email, User.id != existing.id)):
+            if existing_emails.get(email) in (None, existing.id):
                 existing.email = email
+                existing_emails[email] = existing.id
             updated += 1
         else:
-            if db.scalar(select(User).where(User.email == email)):
+            if email in existing_emails:
                 email = f"{code.lower()}@dau.edu.vn"
-            db.add(
-                User(
-                    full_name=name[:150],
-                    email=email[:190],
-                    code=code[:50],
-                    password_hash=hash_password(pw[:72]),
-                    role=role,
-                    user_type=utype,
-                    class_name=class_name[:50],
-                    subject=subject[:120],
-                    must_change_password=must_change,
-                    status="active",
-                )
+            pw_key = pw[:72]
+            if pw_key not in pw_hash_cache:
+                pw_hash_cache[pw_key] = hash_password(pw_key)
+            new_u = User(
+                full_name=name[:150],
+                email=email[:190],
+                code=code[:50],
+                password_hash=pw_hash_cache[pw_key],
+                role=role,
+                user_type=utype,
+                class_name=class_name[:50],
+                subject=subject[:120],
+                must_change_password=must_change,
+                status="active",
             )
+            db.add(new_u)
+            existing_by_code[code] = new_u
+            existing_emails[email] = -1
             created += 1
 
     write_log(db, me, "IMPORT_USERS_EXCEL", fname[:60], f"Nhập Excel: thêm mới {created}, cập nhật {updated}, bỏ qua {skipped}")
