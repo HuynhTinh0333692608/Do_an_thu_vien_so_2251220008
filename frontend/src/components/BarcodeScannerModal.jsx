@@ -12,21 +12,19 @@ export default function BarcodeScannerModal({ title = "Quét mã vạch / QR b�
   useEffect(() => {
     let active = true;
     const scanner = new Html5Qrcode(regionId);
+    const onDecoded = (decoded) => {
+      if (!active) return;
+      active = false;
+      scanner.stop().catch(() => {});
+      onScan(decoded.trim());
+      onClose();
+    };
+    const cfg = { fps: 10, qrbox: { width: 240, height: 240 } };
     scanner
-      .start(
-        { facingMode: "environment" },
-        { fps: 10, qrbox: { width: 260, height: 180 } },
-        (decoded) => {
-          if (!active) return;
-          active = false;
-          scanner.stop().catch(() => {});
-          onScan(decoded.trim());
-          onClose();
-        },
-        () => {},
-      )
+      .start({ facingMode: "environment" }, cfg, onDecoded, () => {})
+      .catch(() => scanner.start({ facingMode: "user" }, cfg, onDecoded, () => {}))
       .catch((err) => {
-        if (active) setError(`Không mở được Webcam (${err?.message || err}). Hãy cấp quyền Camera cho trình duyệt.`);
+        if (active) setError(`Không mở được Camera (${err?.message || err}). Hãy cấp quyền Camera cho trình duyệt.`);
       });
 
     return () => {

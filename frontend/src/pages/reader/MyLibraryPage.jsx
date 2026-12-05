@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  Archive, Award, BookMarked, BookOpen, CalendarClock, CalendarPlus, CheckCircle2, Clock, FilePlus2, FileUp, Heart, History, Laptop, QrCode, Receipt, Search, Sparkles, Ticket, TriangleAlert,
+  Archive, Award, BookMarked, BookOpen, CalendarClock, CalendarPlus, Camera, CheckCircle2, Clock, FilePlus2, FileUp, Heart, History, Laptop, QrCode, Receipt, Search, Sparkles, Ticket, TriangleAlert,
 } from "lucide-react";
+import BarcodeScannerModal from "../../components/BarcodeScannerModal";
 import BookCard from "../../components/BookCard";
 import { EmptyState, PageHeader, Pill, StatCard, Tabs } from "../../components/ui";
 import { useLibrary } from "../../context/libraryContext";
@@ -37,6 +38,7 @@ export default function MyLibraryPage({ onRead }) {
   const [slot, setSlot] = useState(() => toDateParts(new Date(Date.now() + 60 * 1000)));
   const [spaceMinutes, setSpaceMinutes] = useState(90);
   const [qrInput, setQrInput] = useState("");
+  const [qrCamOpen, setQrCamOpen] = useState(false);
   const [qrMsg, setQrMsg] = useState(null);
   const [mySubs, setMySubs] = useState({ approvedUploadsCount: 0, restrictedReadCredits: 0, nextRewardRemaining: 3, items: [] });
   const [myUnlocks, setMyUnlocks] = useState({ approvedBookIds: [], pendingBookIds: [] });
@@ -93,9 +95,25 @@ export default function MyLibraryPage({ onRead }) {
     }
   };
 
+  const extractSpaceCode = (raw) => {
+    const s = String(raw || "").trim();
+    try {
+      const u = new URL(s);
+      const q = u.searchParams.get("qr_space");
+      if (q) return q.trim().toUpperCase();
+    } catch {
+      /* không phải URL */
+    }
+    return s.toUpperCase();
+  };
+
   const doQrCheckin = async (codeOverride) => {
-    const code = (codeOverride || qrInput).trim().toUpperCase();
-    if (!code) return notify("Vui lòng nhập hoặc quét mã bàn (VD: PC-01, ROOM-01).", "error");
+    const raw = codeOverride !== undefined ? codeOverride : qrInput;
+    const code = extractSpaceCode(raw);
+    if (!code) {
+      setQrCamOpen(true);
+      return;
+    }
     setQrMsg(null);
     try {
       const res = await api.post("/operations/spaces/qr-checkin", { spaceCode: code, minutes: spaceMinutes });
@@ -452,16 +470,21 @@ export default function MyLibraryPage({ onRead }) {
                   </p>
                 </div>
               </div>
-              <div className="flex w-full gap-2 sm:w-auto">
+              <div className="flex w-full flex-wrap gap-2 sm:w-auto">
                 <input
                   value={qrInput}
                   onChange={(e) => setQrInput(e.target.value)}
                   placeholder="Nhập mã bàn (VD: PC-01)"
                   className={`${inputCls} !w-44 font-mono uppercase`}
                 />
-                <button type="button" onClick={() => doQrCheckin()} className={btnPrimary}>
-                  <QrCode size={15} /> Check-in QR
+                <button type="button" onClick={() => setQrCamOpen(true)} className={btnPrimary}>
+                  <Camera size={15} /> Quét QR bằng Camera
                 </button>
+                {qrInput.trim() && (
+                  <button type="button" onClick={() => doQrCheckin()} className={btnSecondary}>
+                    <QrCode size={15} /> Check-in mã
+                  </button>
+                )}
               </div>
             </div>
             {qrMsg && (
@@ -860,6 +883,13 @@ export default function MyLibraryPage({ onRead }) {
         ) : (
           <EmptyState icon={History} title="Chưa có lịch sử tìm kiếm" />
         ))}
+      {qrCamOpen && (
+        <BarcodeScannerModal
+          title="Quét mã QR dán trên bàn máy tính / phòng học"
+          onScan={(decoded) => doQrCheckin(decoded)}
+          onClose={() => setQrCamOpen(false)}
+        />
+      )}
     </div>
   );
 }
