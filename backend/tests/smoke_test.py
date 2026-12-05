@@ -211,15 +211,22 @@ with TestClient(app) as c:
     clr_a = c.get(f"/api/operations/clearance/{uid_a}", headers=h(tok_lib)).json()
     check(clr_a["eligible"] is False, "clearance blocked for reader with unpaid fine")
 
-    # 4. Phòng máy tính (tối đa 1 máy / 90 phút) & Check-out
+    # 4. Phòng máy tính: Giảng viên không giới hạn; Sinh viên tối đa 1 máy/loại & tổng 2 vị trí
     spaces = c.get("/api/operations/spaces", headers=h(tok_b)).json()
     pcs = [s for s in spaces if s["kind"] == "PC"]
-    check(len(pcs) >= 2, "default PCs seeded")
+    check(len(pcs) >= 4, "default PCs seeded")
+    # Giảng viên đặt nhiều máy không giới hạn
     r = c.post(f"/api/operations/spaces/{pcs[0]['id']}/book", headers=h(tok_b), json={"minutes": 90})
-    check(r.status_code == 201, "book PC 90 min")
+    check(r.status_code == 201, "lecturer book 1st PC")
     bk_id = r.json()["id"]
     r2 = c.post(f"/api/operations/spaces/{pcs[1]['id']}/book", headers=h(tok_b), json={"minutes": 90})
-    check(r2.status_code == 400 and "01 máy tính" in r2.json()["detail"], "block booking 2nd PC")
+    check(r2.status_code == 201, "lecturer unlimited 2nd PC")
     check(c.post(f"/api/operations/spaces/bookings/{bk_id}/checkout", headers=h(tok_b)).status_code == 200, "checkout PC ok")
+    # Sinh viên bị giới hạn tối đa 01 máy tính cùng lúc
+    check(c.put(f"/api/admin/users/{uid_a}", headers=h(tok_admin), json={"status": "active"}).status_code == 200, "unlock student for space test")
+    r_sv1 = c.post(f"/api/operations/spaces/{pcs[2]['id']}/book", headers=h(tok_a), json={"minutes": 90})
+    check(r_sv1.status_code == 201, "student book 1st PC")
+    r_sv2 = c.post(f"/api/operations/spaces/{pcs[3]['id']}/book", headers=h(tok_a), json={"minutes": 90})
+    check(r_sv2.status_code == 400 and "01 máy tính" in r_sv2.json()["detail"], "student blocked booking 2nd PC")
 
 print("\nTẤT CẢ KIỂM THỬ MỞ RỘNG ĐỀU ĐẠT")

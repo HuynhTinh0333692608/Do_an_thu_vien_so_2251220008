@@ -447,7 +447,14 @@ export default function MyLibraryPage({ onRead }) {
             ) : (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/70 px-4 py-2.5 text-xs text-amber-900">
                 <span>
-                  <b>Quy định 5 phút:</b> Sau <b>5 phút</b> kể từ giờ đặt (<b>{slot.hour}:{slot.minute}</b>) mà chưa bấm <b>Check-in</b>, hệ thống tự động hủy đặt và mở trống vị trí trở lại.
+                  <b>Quy định 5 phút:</b> Sau <b>5 phút</b> kể từ giờ đặt (<b>{slot.hour}:{slot.minute}</b>) mà chưa bấm <b>Check-in</b>, hệ thống tự động hủy đặt.{" "}
+                  {currentUser.type === "lecturer" ? (
+                    <b className="text-emerald-700">Tài khoản Giảng viên: Không giới hạn số lượng đặt chỗ.</b>
+                  ) : (
+                    <span>
+                      <b>Hạn mức Sinh viên:</b> Đang giữ <b>{mySpaces.length}/2</b> vị trí (tối đa 1 máy tính, 1 phòng học nhóm, 1 tủ đồ).
+                    </span>
+                  )}
                 </span>
                 <button type="button" onClick={() => actions.refresh()} className={`${btnSecondary} !py-1 !text-xs`}>
                   Làm mới trạng thái

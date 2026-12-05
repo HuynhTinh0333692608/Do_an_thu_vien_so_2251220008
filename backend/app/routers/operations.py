@@ -375,6 +375,33 @@ class SpaceBookIn(BaseModel):
     note: str = Field(default="", max_length=200)
 
 
+_KIND_VN = {"PC": "máy tính", "GROUP_ROOM": "phòng học nhóm", "LOCKER": "tủ gửi đồ"}
+STUDENT_MAX_TOTAL_SPACES = 2
+
+
+def _check_space_quota(db: Session, target_user: User, res: SpaceResource) -> None:
+    """Giảng viên/Cán bộ đặt chỗ không giới hạn; Sinh viên tối đa 01 vị trí mỗi loại và tối đa 02 vị trí tổng cộng cùng lúc."""
+    if target_user.user_type == "lecturer" or target_user.role in STAFF:
+        return
+    active_rows = db.execute(
+        select(SpaceResource.kind)
+        .join(SpaceBooking, SpaceBooking.resource_id == SpaceResource.id)
+        .where(SpaceBooking.user_id == target_user.id, SpaceBooking.status.in_(("ACTIVE", "BOOKED")))
+    ).all()
+    kinds = [row[0] for row in active_rows]
+    if res.kind in kinds:
+        label = _KIND_VN.get(res.kind, "vị trí")
+        raise HTTPException(
+            400,
+            f"Sinh viên chỉ được đặt/sử dụng tối đa 01 {label} tại một thời điểm. Vui lòng trả hoặc hủy chỗ cũ trước khi đặt thêm.",
+        )
+    if len(kinds) >= STUDENT_MAX_TOTAL_SPACES:
+        raise HTTPException(
+            400,
+            f"Sinh viên chỉ được đặt/sử dụng tối đa {STUDENT_MAX_TOTAL_SPACES} vị trí không gian cùng lúc (VD: 1 máy tính + 1 tủ đồ). Vui lòng trả chỗ cũ trước khi đặt thêm.",
+        )
+
+
 def _fmt_vn_hm(dt: datetime | None) -> str:
     if not dt:
         return ""
@@ -543,16 +570,8 @@ def qr_checkin_space(data: SpaceQrCheckinIn, db: Session = Depends(get_db), user
             f"Vị trí {res.code} hiện đang có bạn đọc khác sử dụng. Vui lòng quay lại sau {hm}.",
         )
 
-    # Kiểm tra quy định mỗi độc giả tối đa 01 máy tính cùng lúc
-    if res.kind == "PC":
-        existing_pc = db.scalar(
-            select(SpaceBooking.id)
-            .join(SpaceResource, SpaceResource.id == SpaceBooking.resource_id)
-            .where(SpaceBooking.user_id == user.id, SpaceBooking.status.in_(("ACTIVE", "BOOKED")), SpaceResource.kind == "PC")
-            .limit(1)
-        )
-        if existing_pc:
-            raise HTTPException(400, "Bạn đang có 01 lượt đặt/sử dụng máy tính khác. Vui lòng trả chỗ cũ trước khi check-in máy mới.")
+    # Kiểm tra hạn mức đặt chỗ (Giảng viên không giới hạn; Sinh viên tối đa 1 chỗ/loại, tối đa 2 chỗ tổng)
+    _check_space_quota(db, user, res)
 
     minutes = min(data.minutes, 90) if res.kind == "PC" else data.minutes
     due_at = now + timedelta(minutes=minutes)
@@ -627,17 +646,9 @@ def book_space(resource_id: int, data: SpaceBookIn, db: Session = Depends(get_db
     ensure_active(target_user)
     if db.scalar(select(SpaceBooking.id).where(SpaceBooking.resource_id == res.id, SpaceBooking.status.in_(("ACTIVE", "BOOKED"))).limit(1)):
         raise HTTPException(400, f"{res.name} hiện đang có người đặt hoặc sử dụng.")
-    # Quy định: mỗi độc giả tối đa 01 máy tính cùng lúc (90 phút/lượt)
-    if res.kind == "PC":
-        existing_pc = db.scalar(
-            select(SpaceBooking.id)
-            .join(SpaceResource, SpaceResource.id == SpaceBooking.resource_id)
-            .where(SpaceBooking.user_id == target_user.id, SpaceBooking.status.in_(("ACTIVE", "BOOKED")), SpaceResource.kind == "PC")
-            .limit(1)
-        )
-        if existing_pc:
-            raise HTTPException(400, "Mỗi độc giả chỉ được đặt/sử dụng tối đa 01 máy tính tại một thời điểm (90 phút/lượt).")
-    minutes = min(data.minutes, 90) if res.kind == "PC" else data.minutes
+    # Kiểm tra hạn mức đặt chỗ (Giảng viên không giới hạn; Sinh viên tối đa 1 chỗ/loại, tối đa 2 chỗ tổng)
+    _check_space_quota(db, target_user, res)
+    minutes = min(data.minutes, 90) if (res.kind == "PC" and target_user.user_type != "lecturer") else data.minutes
     now = utcnow()
     sched = _parse_iso_utc(data.scheduledAt)
     # Kiểm tra ngày nghỉ Lễ/Tết theo giờ Việt Nam (UTC+7) — nếu trùng ngày nghỉ lễ → đóng cửa, không cho đặt chỗ!
