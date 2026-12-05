@@ -55,6 +55,7 @@ def book_out(b: Book, staff: bool = False) -> dict:
         "shelfLabel": shelf_label(b),
         "price": b.price,
         "digitalPrice": int(b.digital_price or 0),
+        "pageCount": int(b.page_count or 0),
         "access": b.access_level,
         "isVisible": bool(b.is_visible),
         "submittedById": b.submitted_by_id,

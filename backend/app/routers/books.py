@@ -382,6 +382,10 @@ async def publish_book(
                 text, _ = ai_extract.extract_text(dest, ext, [])
             except Exception:  # noqa: BLE001
                 text = ""
+            from .digital import calc_digital_price, estimate_page_count
+            pages_cnt = estimate_page_count(dest, ext, text)
+        else:
+            pages_cnt = 0
         if cover is not None and cover.filename:
             cext = Path(cover.filename).suffix.lower()
             if cext not in ai_extract.IMAGE_EXT:
@@ -400,7 +404,8 @@ async def publish_book(
             category_id=category_id,
             shelf_id=shelf_id if codes else None,
             price=price if codes else 0,
-            digital_price=max(0, digital_price) if (has_file and access_level == "restricted") else 0,
+            digital_price=(calc_digital_price(pages_cnt, digital_price) if (has_file and access_level == "restricted") else 0),
+            page_count=pages_cnt,
             access_level=access_level if has_file else None,
             is_visible=True,
             approval_status="APPROVED",
@@ -605,9 +610,9 @@ async def submit_digital_document(
             text, _ = ai_extract.extract_text(dest, ext, [])
         except Exception:  # noqa: BLE001
             text = ""
-        price_val = max(0, int(digital_price or 0))
-        if access_level == "restricted" and price_val == 0:
-            price_val = 20000
+        from .digital import calc_digital_price, estimate_page_count
+        pages_cnt = estimate_page_count(dest, ext, text)
+        price_val = calc_digital_price(pages_cnt, max(0, int(digital_price or 0))) if access_level == "restricted" else 0
         book = Book(
             title=title[:300],
             author=(author.strip() or user.full_name)[:250],
@@ -616,7 +621,8 @@ async def submit_digital_document(
             category_id=category_id,
             shelf_id=None,
             price=0,
-            digital_price=price_val if access_level == "restricted" else 0,
+            digital_price=price_val,
+            page_count=pages_cnt,
             access_level=access_level,
             is_visible=False,
             submitted_by_id=user.id,

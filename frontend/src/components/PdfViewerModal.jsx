@@ -1,16 +1,17 @@
 import { useEffect, useState } from "react";
-import { Award, Bookmark, CreditCard, Download, LoaderCircle, Lock, MessageSquare, Send, ShieldCheck, Sparkles, TriangleAlert, X } from "lucide-react";
+import { Award, Bookmark, CheckCircle2, Clock, Copy, CreditCard, Download, LoaderCircle, Lock, MessageSquare, RefreshCw, Send, ShieldCheck, Sparkles, TriangleAlert, X } from "lucide-react";
 import { useLibrary } from "../context/libraryContext";
 import { api } from "../services/api";
 import { ACCESS_META, formatVND } from "../utils/helpers";
 
-/** Đọc tài liệu số trực tuyến: Dynamic Watermark + Mở khóa Hạn chế (Mua / 3 bài = 5 lượt) + Chat with PDF (RAG) + Lưu tiến độ đọc. */
+/** Đọc tài liệu số trực tuyến: Dynamic Watermark + Thanh toán VietQR (Thủ thư xác thực) + 3 bài duyệt = 5 lượt + Chat RAG. */
 export default function PdfViewerModal({ book, onClose }) {
   const { currentUser, config, actions, notify } = useLibrary();
   const [view, setView] = useState({ status: "loading", url: null, error: "" });
   const [reloadTick, setReloadTick] = useState(0);
   const [accessInfo, setAccessInfo] = useState(null);
   const [unlocking, setUnlocking] = useState(false);
+  const [qrPayOpen, setQrPayOpen] = useState(false);
   const [page, setPage] = useState(1);
   const [savedPage, setSavedPage] = useState(1);
   const [chatOpen, setChatOpen] = useState(() => (typeof window !== "undefined" ? window.innerWidth >= 1024 : true));
@@ -100,14 +101,38 @@ export default function PdfViewerModal({ book, onClose }) {
     if (unlocking) return;
     setUnlocking(true);
     try {
-      const r = await api.post(`/digital/${book.id}/unlock`, { mode });
+      const payload = mode === "purchase" ? { mode, transferNote: accessInfo?.transferNote || "" } : { mode };
+      const r = await api.post(`/digital/${book.id}/unlock`, payload);
       notify(r.message, "success");
-      setView({ status: "loading", url: null, error: "" });
-      setReloadTick((t) => t + 1);
+      const st = await api.get(`/digital/${book.id}/access-status`);
+      setAccessInfo(st);
+      if (r.unlocked) {
+        setQrPayOpen(false);
+        setView({ status: "loading", url: null, error: "" });
+        setReloadTick((t) => t + 1);
+      } else {
+        setQrPayOpen(false);
+      }
     } catch (e) {
       notify(e.message, "error");
     } finally {
       setUnlocking(false);
+    }
+  };
+
+  const recheckAccess = async () => {
+    try {
+      const st = await api.get(`/digital/${book.id}/access-status`);
+      setAccessInfo(st);
+      if (st.unlocked) {
+        notify("Thủ thư đã xác thực! Đang mở toàn văn tài liệu...", "success");
+        setView({ status: "loading", url: null, error: "" });
+        setReloadTick((t) => t + 1);
+      } else if (st.paymentStatus === "PENDING") {
+        notify("Yêu cầu vẫn đang chờ Thủ thư xác thực chuyển khoản.", "info");
+      }
+    } catch (e) {
+      notify(e.message, "error");
     }
   };
 
@@ -170,11 +195,21 @@ export default function PdfViewerModal({ book, onClose }) {
           <div className="flex items-center gap-2">
             <Award size={16} className="shrink-0 text-amber-400" />
             <span>
-              Tài liệu <b>Hạn chế</b> (đang xem {accessInfo.limitPages || config.restrictedPreviewPages} trang đầu). Giá mở khóa toàn văn:{" "}
-              <b className="text-amber-300">{formatVND(accessInfo.digitalPrice || 20000)}</b>
-              {accessInfo.credits > 0
-                ? ` · Bạn đang có ${accessInfo.credits} lượt đọc miễn phí!`
-                : ` · Đóng góp thêm ${accessInfo.nextRewardRemaining} tài liệu được duyệt để nhận 5 lượt đọc miễn phí!`}
+              Tài liệu <b>Hạn chế</b> ({accessInfo.pageCount || "?"} trang · đang xem {accessInfo.limitPages || config.restrictedPreviewPages} trang đầu). Giá theo số trang:{" "}
+              <b className="text-amber-300">{formatVND(accessInfo.digitalPrice || 15000)}</b>
+              {accessInfo.paymentStatus === "PENDING" ? (
+                <span className="ml-2 inline-flex items-center gap-1 rounded bg-sky-500/20 px-2 py-0.5 font-bold text-sky-200">
+                  <Clock size={12} /> Đang chờ Thủ thư xác thực chuyển khoản
+                </span>
+              ) : accessInfo.paymentStatus === "REJECTED" ? (
+                <span className="ml-2 inline-flex items-center gap-1 rounded bg-rose-500/25 px-2 py-0.5 font-bold text-rose-200">
+                  Giao dịch chưa khớp — vui lòng kiểm tra và yêu cầu xác thực lại
+                </span>
+              ) : accessInfo.credits > 0 ? (
+                ` · Bạn đang có ${accessInfo.credits} lượt đọc miễn phí!`
+              ) : (
+                ` · Đóng góp thêm ${accessInfo.nextRewardRemaining} tài liệu được duyệt để nhận 5 lượt đọc miễn phí!`
+              )}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -187,13 +222,99 @@ export default function PdfViewerModal({ book, onClose }) {
                 <Award size={14} /> Dùng 1 lượt miễn phí ({accessInfo.credits})
               </button>
             )}
-            <button
-              onClick={() => unlockDoc("purchase")}
-              disabled={unlocking}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 font-bold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
-            >
-              <CreditCard size={14} /> Mua đọc toàn văn ({formatVND(accessInfo.digitalPrice || 20000)})
-            </button>
+            {accessInfo.paymentStatus === "PENDING" ? (
+              <>
+                <button
+                  onClick={recheckAccess}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 font-bold text-white hover:bg-sky-500"
+                >
+                  <RefreshCw size={14} /> Kiểm tra kết quả duyệt
+                </button>
+                <button
+                  onClick={() => unlockDoc("purchase")}
+                  disabled={unlocking}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 font-bold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+                >
+                  <Send size={14} /> Yêu cầu Thủ thư xác thực lại
+                </button>
+              </>
+            ) : (
+              <button
+                onClick={() => setQrPayOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 font-bold text-slate-950 hover:bg-amber-400"
+              >
+                <CreditCard size={14} /> {accessInfo.paymentStatus === "REJECTED" ? "Thanh toán & Xác thực lại" : `Thanh toán QR (${formatVND(accessInfo.digitalPrice || 15000)})`}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {qrPayOpen && accessInfo && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md overflow-hidden rounded-3xl bg-white text-slate-900 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 bg-gradient-to-r from-red-700 to-rose-600 px-5 py-4 text-white">
+              <div>
+                <p className="text-sm font-extrabold">Thanh toán VietQR mở khóa toàn văn</p>
+                <p className="text-[11px] text-red-100">Định giá tự động theo độ dài tài liệu ({accessInfo.pageCount || "?"} trang)</p>
+              </div>
+              <button onClick={() => setQrPayOpen(false)} className="rounded-lg p-1.5 hover:bg-white/15">
+                <X size={18} />
+              </button>
+            </div>
+            <div className="space-y-4 p-5 text-center">
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3 text-left text-xs">
+                <p className="line-clamp-2 font-bold text-slate-900">{book.title}</p>
+                <div className="mt-2 flex items-center justify-between border-t border-slate-200 pt-2">
+                  <span className="text-slate-600">Độ dài tài liệu: <b>{accessInfo.pageCount || "?"} trang</b></span>
+                  <span className="text-base font-extrabold text-red-700">{formatVND(accessInfo.digitalPrice || 15000)}</span>
+                </div>
+              </div>
+
+              <div className="flex flex-col items-center">
+                <img
+                  src="/vietqr-payment.jpg"
+                  alt="Mã VietQR thanh toán HUYNH TINH - 0333692608"
+                  className="w-60 rounded-2xl border border-slate-200 shadow-md"
+                />
+                <p className="mt-2 text-xs font-bold text-slate-800">Chủ TK: HUYNH TINH · STK: 0333692608 (MB Bank / VietQR)</p>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-left text-xs">
+                <div>
+                  <p className="text-[11px] text-amber-800">Nội dung chuyển khoản (bắt buộc để Thủ thư đối chiếu):</p>
+                  <p className="font-mono text-sm font-extrabold text-slate-900">{accessInfo.transferNote}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(accessInfo.transferNote || "");
+                    notify("Đã sao chép nội dung chuyển khoản!", "success");
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50"
+                >
+                  <Copy size={13} /> Chép
+                </button>
+              </div>
+
+              <div className="flex gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setQrPayOpen(false)}
+                  className="flex-1 rounded-xl border border-slate-200 py-2.5 text-xs font-bold text-slate-600 hover:bg-slate-50"
+                >
+                  Đóng
+                </button>
+                <button
+                  type="button"
+                  disabled={unlocking}
+                  onClick={() => unlockDoc("purchase")}
+                  className="inline-flex flex-[2] items-center justify-center gap-1.5 rounded-xl bg-red-700 py-2.5 text-xs font-bold text-white hover:bg-red-800 disabled:opacity-50"
+                >
+                  <CheckCircle2 size={15} /> {unlocking ? "Đang gửi…" : "Đã chuyển khoản — Yêu cầu Thủ thư xác thực"}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

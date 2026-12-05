@@ -67,6 +67,7 @@ class Book(Base):
     shelf_id: Mapped[int | None] = mapped_column(ForeignKey("shelves.id"), nullable=True)
     price: Mapped[int] = mapped_column(Integer, default=0)
     digital_price: Mapped[int] = mapped_column(Integer, default=0)
+    page_count: Mapped[int] = mapped_column(Integer, default=0)
     access_level: Mapped[str | None] = mapped_column(String(20), nullable=True)  # public | restricted | internal
     is_visible: Mapped[bool] = mapped_column(Boolean, default=True)
     submitted_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
@@ -323,7 +324,7 @@ class SpaceBooking(Base):
 
 
 class DigitalUnlock(Base):
-    """Lịch sử mở khóa đọc toàn văn tài liệu Hạn chế (bằng lượt thưởng 3 bài duyệt = 5 lượt hoặc mua trả phí)."""
+    """Lịch sử mở khóa đọc toàn văn tài liệu Hạn chế (bằng lượt thưởng 3 bài duyệt = 5 lượt hoặc chuyển khoản QR có Thủ thư xác thực)."""
     __tablename__ = "digital_unlocks"
     __table_args__ = (UniqueConstraint("user_id", "book_id", name="uq_digital_unlock_user_book"),)
 
@@ -331,8 +332,12 @@ class DigitalUnlock(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     book_id: Mapped[int] = mapped_column(ForeignKey("books.id", ondelete="CASCADE"), index=True)
     unlock_type: Mapped[str] = mapped_column(String(20), default="CREDIT")  # CREDIT | PURCHASE
+    status: Mapped[str] = mapped_column(String(20), default="APPROVED", index=True)  # PENDING | APPROVED | REJECTED
     amount_paid: Mapped[int] = mapped_column(Integer, default=0)
+    transfer_note: Mapped[str] = mapped_column(String(200), default="")
+    verified_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
-    user: Mapped["User"] = relationship()
+    user: Mapped["User"] = relationship(foreign_keys=[user_id])
     book: Mapped["Book"] = relationship()

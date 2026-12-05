@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowUpDown, BookMarked, BookOpen, CheckCircle2, Eye, EyeOff, FileCheck2, FileText, MapPin, Pencil, Plus, QrCode, Save, Search, Trash2, XCircle } from "lucide-react";
+import { ArrowUpDown, BookMarked, BookOpen, CheckCircle2, CreditCard, Eye, EyeOff, FileCheck2, FileText, MapPin, Pencil, Plus, QrCode, Save, Search, Trash2, XCircle } from "lucide-react";
 import { QrLabelsModal } from "../../components/BookExtraModals";
 import { EmptyState, Modal, PageHeader, Pill, Tabs } from "../../components/ui";
 import { useLibrary } from "../../context/libraryContext";
 import { api, assetUrl } from "../../services/api";
-import { ACCESS_META, formatVND } from "../../utils/helpers";
+import { ACCESS_META, formatDateTime, formatVND } from "../../utils/helpers";
 import { btnPrimary, btnSecondary, COPY_STATUS_STYLE, inputCls, labelCls } from "../../utils/styles";
 
 /** Quản lý kho sách: Sách giấy truyền thống, Sách bản số và Duyệt tài liệu số do độc giả đóng góp. */
@@ -18,13 +18,20 @@ export default function BooksManagePage({ onRead }) {
   const [editing, setEditing] = useState(null);
   const [copiesBook, setCopiesBook] = useState(null);
   const [submissions, setSubmissions] = useState([]);
+  const [unlockReqs, setUnlockReqs] = useState([]);
   const [reviewingId, setReviewingId] = useState(null);
+  const [verifyingId, setVerifyingId] = useState(null);
   const [subPrices, setSubPrices] = useState({});
+  const [subAccess, setSubAccess] = useState({});
 
   const loadSubmissions = useCallback(async () => {
     try {
-      const rows = await api.get("/books/submissions/pending");
-      setSubmissions(rows || []);
+      const [subs, reqs] = await Promise.all([
+        api.get("/books/submissions/pending"),
+        api.get("/digital/unlock-requests"),
+      ]);
+      setSubmissions(subs || []);
+      setUnlockReqs(reqs || []);
     } catch {
       /* bỏ qua */
     }
@@ -32,25 +39,31 @@ export default function BooksManagePage({ onRead }) {
 
   useEffect(() => {
     let cancelled = false;
-    api
-      .get("/books/submissions/pending")
-      .then((rows) => !cancelled && setSubmissions(rows || []))
-      .catch(() => {});
+    Promise.all([
+      api.get("/books/submissions/pending").catch(() => []),
+      api.get("/digital/unlock-requests").catch(() => []),
+    ]).then(([subs, reqs]) => {
+      if (cancelled) return;
+      setSubmissions(subs || []);
+      setUnlockReqs(reqs || []);
+    });
     return () => {
       cancelled = true;
     };
   }, []);
 
   const pendingCount = useMemo(() => submissions.filter((s) => s.approvalStatus === "PENDING").length, [submissions]);
+  const pendingPayCount = useMemo(() => unlockReqs.filter((u) => u.status === "PENDING").length, [unlockReqs]);
 
   const reviewSub = async (sub, action) => {
     setReviewingId(sub.id);
     try {
-      const priceVal = subPrices[sub.id] !== undefined ? Number(subPrices[sub.id]) || 0 : sub.digitalPrice || 20000;
+      const chosenAccess = subAccess[sub.id] ?? (sub.access || "internal");
+      const priceVal = subPrices[sub.id] !== undefined ? Number(subPrices[sub.id]) || 0 : sub.digitalPrice || 0;
       const res = await api.post(`/books/submissions/${sub.id}/review`, {
         action,
-        accessLevel: sub.access || "internal",
-        digitalPrice: sub.access === "restricted" ? priceVal : 0,
+        accessLevel: chosenAccess,
+        digitalPrice: chosenAccess === "restricted" ? priceVal : 0,
       });
       notify(res.message, "success");
       await loadSubmissions();
@@ -59,6 +72,19 @@ export default function BooksManagePage({ onRead }) {
       notify(e.message, "error");
     } finally {
       setReviewingId(null);
+    }
+  };
+
+  const verifyPayment = async (req, action) => {
+    setVerifyingId(req.id);
+    try {
+      const res = await api.post(`/digital/unlock-requests/${req.id}/verify`, { action });
+      notify(res.message, "success");
+      await loadSubmissions();
+    } catch (e) {
+      notify(e.message, "error");
+    } finally {
+      setVerifyingId(null);
     }
   };
 
@@ -115,16 +141,57 @@ export default function BooksManagePage({ onRead }) {
           { id: "physical", label: "Sách giấy truyền thống", icon: BookMarked, badge: physicalBooks.length },
           { id: "digital", label: "Sách bản số (PDF / Word)", icon: FileText, badge: digitalBooks.length },
           { id: "submissions", label: "Duyệt tài liệu độc giả", icon: FileCheck2, badge: pendingCount },
+          { id: "payments", label: "Xác thực thanh toán QR", icon: CreditCard, badge: pendingPayCount },
         ]}
       />
 
-      {tab === "submissions" ? (
+      {tab === "payments" ? (
+        <div className="space-y-3">
+          {unlockReqs.length === 0 ? (
+            <EmptyState icon={CreditCard} title="Chưa có yêu cầu xác thực thanh toán nào" desc="Khi sinh viên chuyển khoản QR mở khóa tài liệu Hạn chế và bấm yêu cầu xác thực, danh sách sẽ hiển thị tại đây." />
+          ) : (
+            unlockReqs.map((r) => {
+              const isPending = r.status === "PENDING";
+              return (
+                <div key={r.id} className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-xs font-bold text-red-700">{r.userCode}</span>
+                      <p className="font-bold text-slate-900">{r.userName}{r.userClass ? ` (${r.userClass})` : ""}</p>
+                      <Pill className={r.status === "APPROVED" ? "bg-emerald-50 text-emerald-700 ring-emerald-200" : r.status === "REJECTED" ? "bg-rose-50 text-rose-700 ring-rose-200" : "bg-amber-50 text-amber-800 ring-amber-200"}>
+                        {r.status === "APPROVED" ? "Đã xác thực & mở quyền" : r.status === "REJECTED" ? "Đã từ chối" : "Chờ xác thực"}
+                      </Pill>
+                    </div>
+                    <p className="mt-1 text-xs text-slate-700">
+                      Tài liệu muốn đọc toàn văn: <b>{r.bookTitle}</b> ({r.bookCode} · {r.pageCount || "?"} trang)
+                    </p>
+                    <p className="mt-1 text-xs text-slate-500">
+                      Số tiền: <b className="text-red-700">{formatVND(r.amountPaid)}</b> · Nội dung CK: <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono font-bold text-slate-800">{r.transferNote}</span> · Gửi lúc: {formatDateTime(r.createdAt)}
+                    </p>
+                  </div>
+                  {isPending && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button disabled={verifyingId === r.id} onClick={() => verifyPayment(r, "APPROVE")} className={`${btnPrimary} !px-3.5 !py-2 !text-xs`}>
+                        <CheckCircle2 size={14} /> Xác thực chính xác & Mở quyền đọc
+                      </button>
+                      <button disabled={verifyingId === r.id} onClick={() => verifyPayment(r, "REJECT")} className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100">
+                        <XCircle size={14} /> Từ chối
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      ) : tab === "submissions" ? (
         <div className="space-y-3">
           {submissions.length === 0 ? (
             <EmptyState icon={FileCheck2} title="Chưa có tài liệu đóng góp từ độc giả" desc="Khi sinh viên hoặc giảng viên gửi báo cáo/tài liệu số, danh sách chờ duyệt sẽ hiển thị tại đây." />
           ) : (
             submissions.map((s) => {
-              const acc = ACCESS_META[s.access] || ACCESS_META.internal;
+              const chosenAccess = subAccess[s.id] ?? (s.access || "internal");
+              const acc = ACCESS_META[chosenAccess] || ACCESS_META.internal;
               const isPending = s.approvalStatus === "PENDING";
               return (
                 <div key={s.id} className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -134,24 +201,37 @@ export default function BooksManagePage({ onRead }) {
                       <p className="font-bold text-slate-900">{s.title}</p>
                       <Pill className={acc.cls}>{acc.short}</Pill>
                       <Pill className={s.approvalStatus === "APPROVED" ? "bg-emerald-50 text-emerald-700 ring-emerald-200" : s.approvalStatus === "REJECTED" ? "bg-rose-50 text-rose-700 ring-rose-200" : "bg-amber-50 text-amber-700 ring-amber-200"}>
-                        {s.approvalStatus === "APPROVED" ? "Đã duyệt" : s.approvalStatus === "REJECTED" ? "Đã từ chối" : "Chờ duyệt"}
+                        {s.approvalStatus === "APPROVED" ? "Đã duyệt & xuất bản" : s.approvalStatus === "REJECTED" ? "Đã từ chối" : "Chờ duyệt"}
                       </Pill>
                     </div>
                     <p className="mt-1 text-xs text-slate-500">
-                      Người gửi: <b>{s.submitterName}</b> ({s.submitterCode}{s.submitterClass ? ` · ${s.submitterClass}` : ""}) · Tệp: {s.fileName}
+                      Người gửi: <b>{s.submitterName}</b> ({s.submitterCode}{s.submitterClass ? ` · ${s.submitterClass}` : ""}) · Tệp: {s.fileName} · {s.pageCount || "?"} trang
                     </p>
                     {s.summary && <p className="mt-1 line-clamp-2 text-xs text-slate-600">{s.summary}</p>}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    {s.access === "restricted" && isPending && (
+                    {isPending && (
+                      <select
+                        value={chosenAccess}
+                        onChange={(e) => setSubAccess((m) => ({ ...m, [s.id]: e.target.value }))}
+                        className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-800 outline-none focus:border-red-500"
+                        title="Thủ thư chọn quyền xuất bản cho tài liệu này"
+                      >
+                        <option value="restricted">Hạn chế (10 trang đầu)</option>
+                        <option value="internal">Lưu hành nội bộ (Chỉ xem, không tải)</option>
+                        <option value="public">Công khai nội bộ (Xem & tải)</option>
+                      </select>
+                    )}
+                    {chosenAccess === "restricted" && isPending && (
                       <div className="flex items-center gap-1.5 text-xs">
-                        <span className="text-slate-500">Giá mở khóa:</span>
+                        <span className="text-slate-500">Giá:</span>
                         <input
                           type="number"
                           min={0}
                           step={5000}
-                          value={subPrices[s.id] ?? (s.digitalPrice || 20000)}
+                          value={subPrices[s.id] ?? (s.digitalPrice || 0)}
                           onChange={(e) => setSubPrices((m) => ({ ...m, [s.id]: e.target.value }))}
+                          placeholder="Tự tính theo trang"
                           className="w-24 rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold"
                         />
                         <span className="text-slate-400">đ</span>

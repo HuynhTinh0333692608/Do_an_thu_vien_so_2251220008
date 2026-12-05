@@ -18,11 +18,15 @@ from sqlalchemy.orm import Session
 
 from .. import config
 from ..database import get_db
-from ..deps import ensure_active, get_current_user
-from ..models import Book, DigitalUnlock, User
+from ..deps import ensure_active, get_current_user, require_roles
+from ..models import Book, DigitalUnlock, User, utcnow
+from ..services.audit import write_log
+from ..services.notifications import push_notification
+from ..services.serializers import ms
 from ..services.settings_service import get_settings
 
 router = APIRouter(prefix="/digital", tags=["Thư viện số"])
+STAFF = ("librarian", "admin")
 
 # Rate Limiting chống cào dữ liệu hàng loạt (tối đa 25 lượt / 60 giây mỗi người dùng)
 _RATE_WINDOW = 60.0
@@ -251,8 +255,71 @@ def ensure_local_doc(b: Book) -> Path | None:
     return None
 
 
+def estimate_page_count(path: Path | None, ext: str, content_text: str = "") -> int:
+    """Đếm số trang chính xác cho PDF hoặc ước lượng sát thực tế cho Word (.docx)."""
+    ext = (ext or "").lower().lstrip(".")
+    if path and path.exists():
+        if ext == "pdf":
+            try:
+                d = fitz.open(path)
+                n = len(d)
+                d.close()
+                if n > 0:
+                    return n
+            except Exception:  # noqa: BLE001
+                pass
+        elif ext == "docx":
+            cached = path.parent / f"{path.stem}.render_all.pdf"
+            if cached.exists() and cached.stat().st_size > 0:
+                try:
+                    d = fitz.open(cached)
+                    n = len(d)
+                    d.close()
+                    if n > 0:
+                        return n
+                except Exception:  # noqa: BLE001
+                    pass
+            try:
+                w = docx.Document(str(path))
+                chars = sum(len(p.text) for p in w.paragraphs)
+                tbl_rows = sum(len(t.rows) for t in w.tables)
+                return max(1, round(chars / 1900) + round(tbl_rows / 18))
+            except Exception:  # noqa: BLE001
+                pass
+    if content_text:
+        return max(1, round(len(content_text) / 1900))
+    return 15
+
+
+def calc_digital_price(page_count: int, custom_price: int = 0) -> int:
+    """Định giá mở khóa đọc toàn văn tài liệu Hạn chế tùy theo độ dài (số trang) nếu chưa nhập giá riêng."""
+    if custom_price and custom_price > 0:
+        return int(custom_price)
+    p = max(1, int(page_count or 15))
+    if p <= 15:
+        return 10000
+    if p <= 30:
+        return 15000
+    if p <= 50:
+        return 25000
+    if p <= 80:
+        return 35000
+    return 50000
+
+
+def _ensure_page_count(db: Session, b: Book) -> int:
+    if b.page_count and b.page_count > 0:
+        return int(b.page_count)
+    path = ensure_local_doc(b) if b.file_path else None
+    ext = (b.file_path or "").rsplit(".", 1)[-1].lower() if b.file_path else ""
+    pages = estimate_page_count(path, ext, b.content_text or "")
+    b.page_count = pages
+    db.commit()
+    return pages
+
+
 def _has_full_access(db: Session, b: Book, user: User) -> bool:
-    """Thủ thư, Admin, Giảng viên và Tác giả luôn xem đầy đủ; Sinh viên xem đủ khi không bị hạn chế hoặc đã mở khóa."""
+    """Thủ thư, Admin, Giảng viên và Tác giả luôn xem đầy đủ; Sinh viên xem đủ khi không bị hạn chế hoặc đã được duyệt mở khóa."""
     if user.role in ("admin", "librarian") or user.user_type == "lecturer":
         return True
     if b.submitted_by_id and b.submitted_by_id == user.id:
@@ -260,7 +327,11 @@ def _has_full_access(db: Session, b: Book, user: User) -> bool:
     if b.access_level != "restricted":
         return True
     return bool(
-        db.scalar(select(DigitalUnlock.id).where(DigitalUnlock.user_id == user.id, DigitalUnlock.book_id == b.id).limit(1))
+        db.scalar(
+            select(DigitalUnlock.id)
+            .where(DigitalUnlock.user_id == user.id, DigitalUnlock.book_id == b.id, DigitalUnlock.status == "APPROVED")
+            .limit(1)
+        )
     )
 
 
@@ -277,22 +348,111 @@ def _get_doc(db: Session, book_id: int, user: User) -> tuple[Book, Path]:
     return b, path
 
 
+@router.get("/my-unlocks")
+def my_unlocks(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    rows = db.scalars(select(DigitalUnlock).where(DigitalUnlock.user_id == user.id)).all()
+    return {
+        "approvedBookIds": [r.book_id for r in rows if r.status == "APPROVED"],
+        "pendingBookIds": [r.book_id for r in rows if r.status == "PENDING"],
+        "rejectedBookIds": [r.book_id for r in rows if r.status == "REJECTED"],
+    }
+
+
+@router.get("/unlock-requests")
+def list_unlock_requests(db: Session = Depends(get_db), staff: User = Depends(require_roles(*STAFF))):
+    """Danh sách yêu cầu xác thực chuyển khoản mở khóa đọc toàn văn tài liệu Hạn chế dành cho Thủ thư / Admin."""
+    rows = db.scalars(
+        select(DigitalUnlock)
+        .where(DigitalUnlock.unlock_type == "PURCHASE")
+        .order_by(DigitalUnlock.id.desc())
+    ).all()
+    out = []
+    for r in rows:
+        out.append(
+            {
+                "id": r.id,
+                "userId": r.user_id,
+                "userName": r.user.full_name,
+                "userCode": r.user.code,
+                "userClass": r.user.class_name or "",
+                "bookId": r.book_id,
+                "bookCode": f"TV-{r.book_id:04d}",
+                "bookTitle": r.book.title,
+                "pageCount": int(r.book.page_count or 0),
+                "amountPaid": int(r.amount_paid or 0),
+                "transferNote": r.transfer_note or "",
+                "status": r.status,
+                "createdAt": ms(r.created_at),
+                "verifiedAt": ms(r.verified_at),
+            }
+        )
+    return out
+
+
+class UnlockVerifyIn(BaseModel):
+    action: Literal["APPROVE", "REJECT"]
+    note: str = ""
+
+
+@router.post("/unlock-requests/{unlock_id}/verify")
+def verify_unlock_request(
+    unlock_id: int,
+    data: UnlockVerifyIn,
+    db: Session = Depends(get_db),
+    staff: User = Depends(require_roles(*STAFF)),
+):
+    """Thủ thư xác thực giao dịch chuyển khoản QR: nếu chính xác sẽ cấp quyền đọc toàn văn cho tài khoản sinh viên."""
+    r = db.get(DigitalUnlock, unlock_id)
+    if not r:
+        raise HTTPException(404, "Không tìm thấy yêu cầu xác thực thanh toán.")
+    r.status = "APPROVED" if data.action == "APPROVE" else "REJECTED"
+    r.verified_by_id = staff.id
+    r.verified_at = utcnow()
+    if data.action == "APPROVE":
+        push_notification(
+            db,
+            r.user_id,
+            "Đã xác thực thanh toán — Mở khóa toàn văn!",
+            f'Thủ thư đã xác nhận giao dịch {r.amount_paid:,}đ cho tài liệu "{r.book.title}". Bạn đã có quyền đọc toàn bộ tài liệu này!'.replace(",", "."),
+            "SUCCESS",
+        )
+        write_log(db, staff, "VERIFY_UNLOCK", f"TV-{r.book_id:04d}", f"Xác thực thanh toán {r.amount_paid}đ cho {r.user.code}")
+        db.commit()
+        return {"message": f'Đã xác thực thành công! Tài khoản {r.user.code} đã có quyền đọc toàn văn "{r.book.title}".'}
+
+    push_notification(
+        db,
+        r.user_id,
+        "Giao dịch chuyển khoản chưa được xác nhận",
+        f'Thủ thư chưa thấy khoản thanh toán khớp cho tài liệu "{r.book.title}".' + (f" Ghi chú: {data.note.strip()}" if data.note.strip() else " Vui lòng kiểm tra lại và bấm Yêu cầu xác thực lại."),
+        "WARNING",
+    )
+    write_log(db, staff, "REJECT_UNLOCK", f"TV-{r.book_id:04d}", f"Từ chối xác thực thanh toán của {r.user.code}")
+    db.commit()
+    return {"message": f'Đã từ chối yêu cầu xác thực thanh toán của {r.user.code}.'}
+
+
 @router.get("/{book_id}/access-status")
 def access_status(book_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    """Kiểm tra quyền đọc toàn văn, giá mở khóa và số lượt thưởng đọc tài liệu hạn chế của độc giả."""
+    """Kiểm tra quyền đọc toàn văn, số trang, giá định theo trang, trạng thái xác thực QR và số lượt thưởng."""
     b = db.get(Book, book_id)
     if not b or not b.file_path:
         raise HTTPException(404, "Tài liệu số không tồn tại.")
     cfg = get_settings(db)
+    pages = _ensure_page_count(db, b)
     full = _has_full_access(db, b, user)
-    price = int(b.digital_price or 0) or (20000 if b.access_level == "restricted" else 0)
+    price = calc_digital_price(pages, int(b.digital_price or 0)) if b.access_level == "restricted" else 0
+    existing = db.scalar(select(DigitalUnlock).where(DigitalUnlock.user_id == user.id, DigitalUnlock.book_id == b.id))
     approved = int(user.approved_uploads_count or 0)
     return {
         "unlocked": full,
         "canDownload": b.access_level == "public",
         "accessLevel": b.access_level,
+        "pageCount": pages,
         "limitPages": None if full else cfg["restrictedPreviewPages"],
         "digitalPrice": price,
+        "paymentStatus": existing.status if existing else None,
+        "transferNote": f"TVS {user.code} TV{b.id:04d}",
         "credits": int(user.restricted_read_credits or 0),
         "approvedUploads": approved,
         "nextRewardRemaining": 3 - (approved % 3),
@@ -301,17 +461,20 @@ def access_status(book_id: int, db: Session = Depends(get_db), user: User = Depe
 
 class UnlockIn(BaseModel):
     mode: Literal["credit", "purchase"] = "credit"
+    transferNote: str = ""
 
 
 @router.post("/{book_id}/unlock")
 def unlock_restricted(book_id: int, data: UnlockIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    """Mở khóa đọc toàn văn tài liệu Hạn chế bằng 1 lượt thưởng (3 bài duyệt = 5 lượt) hoặc thanh toán mua quyền đọc."""
+    """Mở khóa tài liệu Hạn chế: dùng 1 lượt thưởng (mở ngay) hoặc gửi yêu cầu xác thực chuyển khoản QR (Thủ thư duyệt)."""
     ensure_active(user)
     b = db.get(Book, book_id)
     if not b or not b.file_path:
         raise HTTPException(404, "Tài liệu số không tồn tại.")
     if _has_full_access(db, b, user):
-        return {"unlocked": True, "credits": int(user.restricted_read_credits or 0), "message": "Bạn đã có quyền đọc toàn văn tài liệu này."}
+        return {"unlocked": True, "status": "APPROVED", "credits": int(user.restricted_read_credits or 0), "message": "Bạn đã có quyền đọc toàn văn tài liệu này."}
+
+    existing = db.scalar(select(DigitalUnlock).where(DigitalUnlock.user_id == user.id, DigitalUnlock.book_id == b.id))
 
     if data.mode == "credit":
         credits = int(user.restricted_read_credits or 0)
@@ -321,22 +484,61 @@ def unlock_restricted(book_id: int, data: UnlockIn, db: Session = Depends(get_db
                 "Bạn chưa có lượt đọc tài liệu hạn chế miễn phí. Hãy đóng góp đủ 3 tài liệu được Thủ thư duyệt để nhận 5 lượt đọc!",
             )
         user.restricted_read_credits = credits - 1
-        db.add(DigitalUnlock(user_id=user.id, book_id=b.id, unlock_type="CREDIT", amount_paid=0))
+        if existing:
+            existing.unlock_type = "CREDIT"
+            existing.status = "APPROVED"
+            existing.amount_paid = 0
+            existing.verified_at = utcnow()
+        else:
+            db.add(DigitalUnlock(user_id=user.id, book_id=b.id, unlock_type="CREDIT", status="APPROVED", amount_paid=0, verified_at=utcnow()))
         db.commit()
         return {
             "unlocked": True,
+            "status": "APPROVED",
             "credits": user.restricted_read_credits,
-            "message": f"Đã dùng 1 lượt đọc miễn phí (còn {user.restricted_read_credits} lượt). Tài liệu đã mở khóa toàn văn!",
+            "message": f'Đã dùng 1 lượt đọc miễn phí (còn {user.restricted_read_credits} lượt). Tài liệu "{b.title}" đã mở khóa toàn văn!',
         }
 
-    price = int(b.digital_price or 0) or 20000
-    db.add(DigitalUnlock(user_id=user.id, book_id=b.id, unlock_type="PURCHASE", amount_paid=price))
+    # Chế độ chuyển khoản QR -> tạo/cập nhật yêu cầu PENDING để Thủ thư xác thực!
+    pages = _ensure_page_count(db, b)
+    price = calc_digital_price(pages, int(b.digital_price or 0))
+    note = (data.transferNote or "").strip()[:200] or f"TVS {user.code} TV{b.id:04d}"
+    if existing:
+        existing.unlock_type = "PURCHASE"
+        existing.status = "PENDING"
+        existing.amount_paid = price
+        existing.transfer_note = note
+        existing.created_at = utcnow()
+    else:
+        db.add(
+            DigitalUnlock(
+                user_id=user.id,
+                book_id=b.id,
+                unlock_type="PURCHASE",
+                status="PENDING",
+                amount_paid=price,
+                transfer_note=note,
+            )
+        )
+    # Gửi thông báo cho tất cả Thủ thư & Admin biết có tài khoản muốn xác thực thanh toán
+    staff_users = db.scalars(select(User).where(User.role.in_(STAFF), User.status == "active")).all()
+    for st in staff_users:
+        push_notification(
+            db,
+            st.id,
+            "Yêu cầu xác thực thanh toán tài liệu số",
+            f'Tài khoản {user.full_name} ({user.code}) muốn mở khóa toàn văn "{b.title}" ({pages} trang · {price:,}đ · ND: {note}). Vui lòng kiểm tra và xác thực!'.replace(",", "."),
+            "INFO",
+        )
     db.commit()
     return {
-        "unlocked": True,
+        "unlocked": False,
+        "status": "PENDING",
         "amountPaid": price,
+        "pageCount": pages,
+        "transferNote": note,
         "credits": int(user.restricted_read_credits or 0),
-        "message": f"Đã thanh toán {price:,}đ mở khóa đọc toàn văn tài liệu!".replace(",", "."),
+        "message": f'Đã gửi yêu cầu xác thực chuyển khoản {price:,}đ ({pages} trang) tới Thủ thư! Sau khi Thủ thư kiểm tra chính xác, tài khoản của bạn sẽ tự động mở quyền đọc toàn văn.'.replace(",", "."),
     }
 
 

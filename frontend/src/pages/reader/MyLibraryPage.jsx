@@ -39,6 +39,9 @@ export default function MyLibraryPage({ onRead }) {
   const [qrInput, setQrInput] = useState("");
   const [qrMsg, setQrMsg] = useState(null);
   const [mySubs, setMySubs] = useState({ approvedUploadsCount: 0, restrictedReadCredits: 0, nextRewardRemaining: 3, items: [] });
+  const [myUnlocks, setMyUnlocks] = useState({ approvedBookIds: [], pendingBookIds: [] });
+  const [rewardQuery, setRewardQuery] = useState("");
+  const [pickingId, setPickingId] = useState(null);
   const [subForm, setSubForm] = useState({
     title: "",
     author: currentUser.name || "",
@@ -46,7 +49,7 @@ export default function MyLibraryPage({ onRead }) {
     categoryId: "",
     summary: "",
     access: "internal",
-    digitalPrice: 20000,
+    digitalPrice: 0,
     file: null,
   });
   const [submittingDoc, setSubmittingDoc] = useState(false);
@@ -54,8 +57,9 @@ export default function MyLibraryPage({ onRead }) {
 
   const loadMySubs = useCallback(async () => {
     try {
-      const r = await api.get("/books/submissions/mine");
+      const [r, u] = await Promise.all([api.get("/books/submissions/mine"), api.get("/digital/my-unlocks")]);
       if (r) setMySubs(r);
+      if (u) setMyUnlocks(u);
     } catch {
       /* bỏ qua */
     }
@@ -63,14 +67,31 @@ export default function MyLibraryPage({ onRead }) {
 
   useEffect(() => {
     let cancelled = false;
-    api
-      .get("/books/submissions/mine")
-      .then((r) => !cancelled && r && setMySubs(r))
-      .catch(() => {});
+    Promise.all([
+      api.get("/books/submissions/mine").catch(() => null),
+      api.get("/digital/my-unlocks").catch(() => null),
+    ]).then(([r, u]) => {
+      if (cancelled) return;
+      if (r) setMySubs(r);
+      if (u) setMyUnlocks(u);
+    });
     return () => {
       cancelled = true;
     };
   }, []);
+
+  const pickRewardDoc = async (book) => {
+    setPickingId(book.id);
+    try {
+      const res = await api.post(`/digital/${book.id}/unlock`, { mode: "credit" });
+      notify(res.message, "success");
+      await loadMySubs();
+    } catch (err) {
+      notify(err.message, "error");
+    } finally {
+      setPickingId(null);
+    }
+  };
 
   const doQrCheckin = async (codeOverride) => {
     const code = (codeOverride || qrInput).trim().toUpperCase();
@@ -658,6 +679,64 @@ export default function MyLibraryPage({ onRead }) {
               </span>
             </div>
           </div>
+
+          {/* Khi có lượt thưởng (hoặc đã mở khóa tài liệu Hạn chế): hiện khung tìm kiếm & chọn 5 tài liệu Hạn chế để đọc toàn văn */}
+          {(mySubs.restrictedReadCredits > 0 || myUnlocks.approvedBookIds.length > 0) && (
+            <div className="space-y-4 rounded-2xl border border-emerald-200 bg-emerald-50/50 p-5 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-sm font-extrabold text-emerald-950">
+                    Tìm kiếm & lựa chọn tài liệu Hạn chế để đọc toàn văn ({mySubs.restrictedReadCredits} lượt miễn phí còn lại)
+                  </p>
+                  <p className="text-xs text-emerald-800">
+                    Chọn bất kỳ báo cáo / tài liệu Hạn chế nào bên dưới để mở khóa đọc đầy đủ 100% nội dung.
+                  </p>
+                </div>
+                <div className="relative w-full sm:w-72">
+                  <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    value={rewardQuery}
+                    onChange={(e) => setRewardQuery(e.target.value)}
+                    placeholder="Tìm tài liệu Hạn chế theo tên, tác giả…"
+                    className={`${inputCls} !pl-9 !py-2 !text-xs`}
+                  />
+                </div>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {books
+                  .filter((b) => b.hasDigital && b.access === "restricted")
+                  .filter((b) => !rewardQuery.trim() || `${b.title} ${b.author}`.toLowerCase().includes(rewardQuery.toLowerCase()))
+                  .map((b) => {
+                    const isUnlocked = myUnlocks.approvedBookIds.includes(b.id) || b.submittedById === currentUser.id;
+                    return (
+                      <div key={b.id} className="flex flex-col justify-between rounded-xl border border-emerald-200/80 bg-white p-3.5 shadow-xs">
+                        <div>
+                          <p className="line-clamp-2 text-xs font-bold text-slate-900">{b.title}</p>
+                          <p className="mt-1 text-[11px] text-slate-500">
+                            {b.author || "Chưa rõ tác giả"} · {b.pageCount ? `${b.pageCount} trang` : "Tài liệu số"}
+                          </p>
+                        </div>
+                        <div className="mt-3 flex items-center justify-between gap-2">
+                          {isUnlocked ? (
+                            <button onClick={() => onRead(b)} className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700">
+                              <BookOpen size={13} /> Đọc toàn văn ngay
+                            </button>
+                          ) : (
+                            <button
+                              disabled={mySubs.restrictedReadCredits <= 0 || pickingId === b.id}
+                              onClick={() => pickRewardDoc(b)}
+                              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-red-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-800 disabled:opacity-40"
+                            >
+                              <Award size={13} /> {pickingId === b.id ? "Đang mở…" : "Chọn đọc toàn văn (-1 lượt)"}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
 
           <form onSubmit={submitDigitalDoc} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
             <p className="font-bold text-slate-900">Đăng tải tài liệu số / báo cáo tham khảo (PDF hoặc Word .docx)</p>
