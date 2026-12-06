@@ -10,24 +10,24 @@ export function Modal({ title, onClose, children, footer, wide = false }) {
   }, [onClose]);
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-6">
       <div className="absolute inset-0 bg-slate-950/60 backdrop-blur-sm" onClick={onClose} />
       <div
-        className={`animate-pop relative flex max-h-[90vh] w-full flex-col overflow-hidden rounded-3xl border border-red-100/80 bg-white shadow-2xl ${wide ? "max-w-3xl" : "max-w-xl"}`}
+        className={`animate-pop relative flex max-h-[92vh] w-full flex-col overflow-hidden rounded-2xl border border-red-100/80 bg-white shadow-2xl sm:rounded-3xl ${wide ? "max-w-3xl" : "max-w-xl"}`}
       >
         <div className="h-1.5 w-full bg-gradient-to-r from-red-800 via-red-600 to-rose-500" />
-        <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
-          <h3 className="pr-4 text-base font-extrabold tracking-tight text-slate-900">{title}</h3>
+        <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3.5 sm:px-6 sm:py-4">
+          <h3 className="pr-3 text-sm font-extrabold tracking-tight text-slate-900 sm:text-base">{title}</h3>
           <button
             onClick={onClose}
-            className="rounded-xl p-1.5 text-slate-400 transition hover:bg-red-50 hover:text-red-700"
+            className="shrink-0 rounded-xl p-1.5 text-slate-400 transition hover:bg-red-50 hover:text-red-700"
             aria-label="Đóng"
           >
             <X size={18} />
           </button>
         </div>
-        <div className="overflow-y-auto px-6 py-5">{children}</div>
-        {footer && <div className="flex justify-end gap-2 border-t border-slate-100 bg-slate-50/80 px-6 py-3.5">{footer}</div>}
+        <div className="overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">{children}</div>
+        {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 bg-slate-50/80 px-4 py-3 sm:px-6 sm:py-3.5">{footer}</div>}
       </div>
     </div>,
     document.body,
@@ -82,33 +82,33 @@ export function EmptyState({ icon: Icon, title, hint }) {
 
 export function PageHeader({ title, subtitle, actions }) {
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-3 border-b border-red-100/80 pb-4">
-      <div>
-        <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">{title}</h1>
-        {subtitle && <p className="mt-1 text-sm text-slate-500">{subtitle}</p>}
+    <div className="mb-5 flex flex-col gap-3 border-b border-red-100/80 pb-4 sm:mb-6 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
+      <div className="min-w-0">
+        <h1 className="text-xl font-extrabold tracking-tight text-slate-900 sm:text-2xl">{title}</h1>
+        {subtitle && <p className="mt-1 text-xs text-slate-500 sm:text-sm">{subtitle}</p>}
       </div>
-      {actions}
+      {actions && <div className="w-full sm:w-auto">{actions}</div>}
     </div>
   );
 }
 
 export function Tabs({ tabs, active, onChange }) {
   return (
-    <div className="mb-5 flex flex-wrap gap-1.5 rounded-2xl border border-slate-200/70 bg-slate-100/80 p-1.5">
+    <div className="mb-5 flex flex-nowrap gap-1.5 overflow-x-auto rounded-2xl border border-slate-200/70 bg-slate-100/80 p-1.5 sm:flex-wrap">
       {tabs.map((t) => (
         <button
           key={t.id}
           onClick={() => onChange(t.id)}
-          className={`flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+          className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-semibold transition sm:gap-2 sm:px-4 sm:text-sm ${
             active === t.id
               ? "bg-white text-red-700 shadow-sm ring-1 ring-red-100"
               : "text-slate-600 hover:bg-white/60 hover:text-slate-900"
           }`}
         >
-          {t.icon && <t.icon size={16} />}
+          {t.icon && <t.icon size={15} className="sm:h-4 sm:w-4" />}
           {t.label}
           {t.badge > 0 && (
-            <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-bold text-red-700">{t.badge}</span>
+            <span className="rounded-full bg-red-100 px-1.5 py-0.5 text-[11px] font-bold text-red-700 sm:px-2 sm:text-xs">{t.badge}</span>
           )}
         </button>
       ))}

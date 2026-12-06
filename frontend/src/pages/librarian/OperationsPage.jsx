@@ -29,7 +29,7 @@ export default function OperationsPage() {
     { id: "spaces", label: "Phòng máy & Không gian", icon: Laptop, badge: spaces.filter((s) => s.status === "IN_USE").length },
   ];
   return (
-    <div className="p-8">
+    <div className="p-4 sm:p-6 lg:p-8">
       <PageHeader title="Nghiệp vụ kho, Ra trường & Không gian" subtitle="Đề xuất bổ sung tài liệu, kiểm kê kệ sách, xác nhận hoàn thành nghĩa vụ thư viện và phòng máy 90 phút." />
       <Tabs tabs={tabs} active={tab} onChange={setTab} />
       {tab === "requests" && <RequestsTab />}

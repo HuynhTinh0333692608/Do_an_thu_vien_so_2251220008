@@ -26,17 +26,19 @@ export default function Header({ page, onNavigate }) {
 
   return (
     <header className="sticky top-0 z-30 border-b border-red-100 bg-white/95 shadow-sm backdrop-blur">
-      <div className="mx-auto flex max-w-7xl items-center gap-6 px-4 py-3">
-        <button onClick={() => onNavigate("home")} className="flex items-center gap-2.5">
-          <span className="rounded-xl bg-gradient-to-br from-red-700 via-red-600 to-rose-600 p-2 text-white shadow-md shadow-red-700/25">
-            <Library size={20} />
+      <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-3 py-2.5 sm:gap-5 sm:px-4 sm:py-3">
+        <button onClick={() => onNavigate("home")} className="flex min-w-0 items-center gap-2 sm:gap-2.5">
+          <span className="shrink-0 rounded-xl bg-gradient-to-br from-red-700 via-red-600 to-rose-600 p-1.5 text-white shadow-md shadow-red-700/25 sm:p-2">
+            <Library size={18} className="sm:h-5 sm:w-5" />
           </span>
-          <span className="text-left leading-tight">
-            <span className="block text-sm font-extrabold text-slate-900">Thư viện Số AI</span>
-            <span className="block text-[11px] font-medium text-slate-500">Cổng Độc giả</span>
+          <span className="min-w-0 text-left leading-tight">
+            <span className="block truncate text-sm font-extrabold text-slate-900">Thư viện Số AI</span>
+            <span className="block truncate text-[10px] font-medium text-slate-500 sm:text-[11px]">Cổng Độc giả</span>
           </span>
         </button>
-        <nav className="flex flex-1 gap-1">
+
+        {/* Điều hướng trên máy tính bảng / máy tính (md+) */}
+        <nav className="hidden flex-1 gap-1 md:flex">
           {NAV.map((n) => (
             <button
               key={n.id}
@@ -46,13 +48,13 @@ export default function Header({ page, onNavigate }) {
               }`}
             >
               <n.icon size={17} />
-              <span className="hidden md:inline">{n.label}</span>
+              <span>{n.label}</span>
               {n.id === "my" && badge > 0 && <span className="rounded-full bg-red-600 px-1.5 text-[11px] font-bold text-white">{badge}</span>}
             </button>
           ))}
         </nav>
 
-        <div className="relative flex items-center gap-2">
+        <div className="relative flex shrink-0 items-center gap-1 sm:gap-2">
           <button
             onClick={() => setBellOpen((v) => !v)}
             className="relative rounded-xl p-2 text-slate-600 hover:bg-slate-100"
@@ -67,7 +69,7 @@ export default function Header({ page, onNavigate }) {
           </button>
 
           {bellOpen && (
-            <div className="absolute right-0 top-12 z-40 w-80 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:w-96">
+            <div className="fixed inset-x-3 top-14 z-40 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-12 sm:w-96">
               <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
                 <p className="text-sm font-bold text-slate-900">Thông báo ({unread} chưa đọc)</p>
                 {unread > 0 && (
@@ -99,14 +101,14 @@ export default function Header({ page, onNavigate }) {
             </div>
           )}
 
-          <button onClick={() => setProfile(true)} className="flex items-center gap-3 rounded-xl px-2 py-1 transition hover:bg-slate-100" title="Tài khoản của tôi">
+          <button onClick={() => setProfile(true)} className="flex items-center gap-2 rounded-xl px-1.5 py-1 transition hover:bg-slate-100 sm:gap-3 sm:px-2" title="Tài khoản của tôi">
             <div className="hidden text-right leading-tight sm:block">
               <p className="text-sm font-semibold text-slate-900">{currentUser.name}</p>
               <p className="text-[11px] text-slate-500">
                 {TYPE_LABEL[currentUser.type]} · {currentUser.code}
               </p>
             </div>
-            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-blue-100 text-sm font-bold text-blue-700">
+            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-red-100 text-xs font-bold text-red-700 sm:h-9 sm:w-9 sm:text-sm">
               {currentUser.name.trim().split(" ").pop()[0]}
             </span>
           </button>
@@ -115,9 +117,26 @@ export default function Header({ page, onNavigate }) {
           </button>
         </div>
       </div>
+
+      {/* Thanh tab gọn gàng riêng cho điện thoại (< md) tránh chồng chéo */}
+      <nav className="grid grid-cols-3 gap-1 border-t border-red-100/70 bg-slate-50/70 px-2 py-1.5 md:hidden">
+        {NAV.map((n) => (
+          <button
+            key={n.id}
+            onClick={() => onNavigate(n.id)}
+            className={`flex items-center justify-center gap-1.5 rounded-xl px-2 py-1.5 text-xs font-semibold transition ${
+              page === n.id ? "bg-white text-red-700 shadow-xs ring-1 ring-red-200/80" : "text-slate-600"
+            }`}
+          >
+            <n.icon size={15} className="shrink-0" />
+            <span className="truncate">{n.id === "home" ? "Trang chủ" : n.id === "catalog" ? "Khám phá" : "Thư viện"}</span>
+            {n.id === "my" && badge > 0 && <span className="rounded-full bg-red-600 px-1.5 text-[10px] font-bold text-white">{badge}</span>}
+          </button>
+        ))}
+      </nav>
       {profile && <ProfileModal onClose={() => setProfile(false)} notify={notify} />}
       {todayHoliday && (
-        <div className="border-t border-red-200 bg-gradient-to-r from-red-700 to-rose-600 px-4 py-2 text-center text-xs font-semibold text-white">
+        <div className="border-t border-red-200 bg-gradient-to-r from-red-700 to-rose-600 px-3 py-2 text-center text-[11px] font-semibold text-white sm:px-4 sm:text-xs">
           Thông báo: Hôm nay ({todayHoliday.date.split("-").reverse().join("/")} – {todayHoliday.name}) thư viện đóng cửa nghỉ lễ. Tạm ngưng đặt chỗ trực tiếp (bạn vẫn có thể đọc tài liệu số trực tuyến).
         </div>
       )}

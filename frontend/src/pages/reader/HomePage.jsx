@@ -52,20 +52,20 @@ export default function HomePage({ onOpenCatalog, onRead }) {
       <section className="relative overflow-hidden">
         <div className="absolute inset-0 bg-cover bg-center" style={{ backgroundImage: "url(/library-hero.jpg)" }} />
         <div className="absolute inset-0 bg-gradient-to-br from-slate-950/92 via-red-950/86 to-rose-900/80" />
-        <div className="relative mx-auto max-w-4xl px-4 py-16 text-center text-white">
-          <p className="animate-fade-up mx-auto mb-4 inline-flex items-center gap-2 rounded-full bg-white/10 px-4 py-1.5 text-xs font-semibold ring-1 ring-white/20">
+        <div className="relative mx-auto max-w-4xl px-4 py-10 text-center text-white sm:py-16">
+          <p className="animate-fade-up mx-auto mb-3 inline-flex items-center gap-2 rounded-full bg-white/10 px-3.5 py-1.5 text-[11px] font-semibold ring-1 ring-white/20 sm:mb-4 sm:px-4 sm:text-xs">
             <Sparkles size={14} className="text-amber-300" /> Thư viện số & truyền thống tích hợp AI
           </p>
-          <h1 className="animate-fade-up text-3xl font-extrabold tracking-tight sm:text-4xl">
+          <h1 className="animate-fade-up text-2xl font-extrabold tracking-tight sm:text-4xl">
             Xin chào, {currentUser.name.trim().split(" ").slice(-1)[0]}! Bạn muốn tìm tri thức gì hôm nay?
           </h1>
 
-          <form onSubmit={submit} className="mx-auto mt-8 max-w-2xl">
+          <form onSubmit={submit} className="mx-auto mt-6 max-w-2xl sm:mt-8">
             <div className="mb-3 inline-flex rounded-full bg-white/10 p-1 ring-1 ring-white/20">
               <button
                 type="button"
                 onClick={() => setMode("keyword")}
-                className={`flex items-center gap-2 rounded-full px-4 py-1.5 text-sm font-semibold transition ${mode === "keyword" ? "bg-white text-red-800 shadow-sm" : "text-white/80 hover:text-white"}`}
+                className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition sm:gap-2 sm:px-4 sm:text-sm ${mode === "keyword" ? "bg-white text-red-800 shadow-sm" : "text-white/80 hover:text-white"}`}
               >
                 <Search size={14} /> Từ khóa
               </button>
@@ -75,7 +75,7 @@ export default function HomePage({ onOpenCatalog, onRead }) {
               <button
                 type="button"
                 onClick={() => setMode("semantic")}
-                className={`flex items-center gap-2 rounded-full px-4 py-1.5 text-sm font-semibold transition ${mode === "semantic" ? "bg-gradient-to-r from-red-600 to-rose-500 text-white shadow-sm" : "text-white/80 hover:text-white"}`}
+                className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition sm:gap-2 sm:px-4 sm:text-sm ${mode === "semantic" ? "bg-gradient-to-r from-red-600 to-rose-500 text-white shadow-sm" : "text-white/80 hover:text-white"}`}
               >
                 <Sparkles size={14} /> Ngữ nghĩa AI
               </button>
@@ -87,8 +87,8 @@ export default function HomePage({ onOpenCatalog, onRead }) {
                   setQuery(e.target.value);
                   if (!e.target.value.trim()) setResult(null);
                 }}
-                placeholder={mode === "semantic" ? "Mô tả nội dung bạn cần, ví dụ: sách về trí tuệ nhân tạo và học máy…" : "Nhập nhan đề, tác giả, năm xuất bản…"}
-                className="flex-1 px-5 py-4 text-base text-slate-900 outline-none placeholder:text-slate-400"
+                placeholder={mode === "semantic" ? "Mô tả nội dung cần tìm…" : "Nhập nhan đề, tác giả, năm…"}
+                className="min-w-0 flex-1 px-3.5 py-3 text-sm text-slate-900 outline-none placeholder:text-slate-400 sm:px-5 sm:py-4 sm:text-base"
               />
               {query && (
                 <button
@@ -98,17 +98,17 @@ export default function HomePage({ onOpenCatalog, onRead }) {
                     setResult(null);
                   }}
                   title="Xóa tìm kiếm"
-                  className="px-3 text-slate-400 transition hover:text-red-700"
+                  className="shrink-0 px-2.5 text-slate-400 transition hover:text-red-700 sm:px-3"
                 >
                   <X size={18} />
                 </button>
               )}
               <button
                 type="submit"
-                className="flex items-center gap-2 bg-gradient-to-r from-red-700 to-rose-600 px-6 font-semibold text-white transition hover:from-red-800 hover:to-rose-700"
+                className="flex shrink-0 items-center gap-1.5 bg-gradient-to-r from-red-700 to-rose-600 px-4 text-sm font-semibold text-white transition hover:from-red-800 hover:to-rose-700 sm:gap-2 sm:px-6 sm:text-base"
               >
                 {loading ? <LoaderCircle size={18} className="animate-spin" /> : <Search size={18} />}
-                Tìm kiếm
+                <span className="hidden sm:inline">Tìm kiếm</span>
               </button>
             </div>
             {mode === "semantic" && (

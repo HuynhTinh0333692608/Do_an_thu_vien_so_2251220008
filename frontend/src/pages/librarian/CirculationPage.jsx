@@ -18,7 +18,7 @@ export default function CirculationPage() {
     { id: "penalty", label: "Thu phạt", icon: Banknote, badge: penalties.filter((p) => !p.paid).length },
   ];
   return (
-    <div className="p-8">
+    <div className="p-4 sm:p-6 lg:p-8">
       <PageHeader title="Quầy Lưu thông" subtitle="Giao – nhận sách, kiểm tra hạn mức gộp và thu phạt tự động." />
       <Tabs tabs={tabs} active={tab} onChange={setTab} />
       {tab === "borrow" && <BorrowTab />}
@@ -33,7 +33,7 @@ function BorrowTab() {
   const [mode, setMode] = useState("reservation");
   return (
     <div>
-      <div className="mb-5 flex gap-3">
+      <div className="mb-5 flex flex-wrap gap-2.5 sm:gap-3">
         {[
           { id: "reservation", t: "Nhận sách đã đặt trước", icon: Ticket },
           { id: "walkin", t: "Mượn trực tiếp (Walk-in)", icon: Footprints },
@@ -62,8 +62,8 @@ function ReservationPickup() {
     <div>
       <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Nhập mã giữ chỗ (GC-0001), tên hoặc MSSV…" className={`${inputCls} mb-4 max-w-md`} />
       {list.length ? (
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-          <table className="w-full text-sm">
+        <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <table className="w-full min-w-[580px] text-sm">
             <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
               <tr>
                 <th className="px-4 py-3">Mã giữ chỗ</th>
@@ -260,13 +260,13 @@ function WalkIn() {
 
           {barcodes.map((code, idx) => (
             <div key={idx} className="space-y-1.5">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
                 {barcodes.length > 1 && (
                   <span className="flex h-8 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-100 font-mono text-xs font-bold text-slate-600">
                     #{idx + 1}
                   </span>
                 )}
-                <div className="relative flex-1">
+                <div className="relative min-w-[160px] flex-1">
                   <ScanLine size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
                   <input
                     value={code}
@@ -275,22 +275,24 @@ function WalkIn() {
                     className={`${inputCls} !pl-10 font-mono`}
                   />
                 </div>
-                <button type="button" onClick={() => setScanIdx(idx)} className={btnSecondary} title="Quét QR/Barcode bằng Webcam">
-                  <Camera size={16} /> Webcam
-                </button>
-                <button type="button" onClick={() => checkBarcode(idx)} className={btnSecondary}>
-                  Kiểm tra
-                </button>
-                {barcodes.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => removeBarcodeSlot(idx)}
-                    className="rounded-xl border border-slate-200 p-2.5 text-slate-400 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
-                    title="Xóa dòng này"
-                  >
-                    <X size={16} />
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button type="button" onClick={() => setScanIdx(idx)} className={`${btnSecondary} !px-2.5 !py-2 !text-xs sm:!px-4 sm:!py-2.5 sm:!text-sm`} title="Quét QR/Barcode bằng Webcam">
+                    <Camera size={15} /> Webcam
                   </button>
-                )}
+                  <button type="button" onClick={() => checkBarcode(idx)} className={`${btnSecondary} !px-2.5 !py-2 !text-xs sm:!px-4 sm:!py-2.5 sm:!text-sm`}>
+                    Kiểm tra
+                  </button>
+                  {barcodes.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => removeBarcodeSlot(idx)}
+                      className="rounded-xl border border-slate-200 p-2 text-slate-400 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+                      title="Xóa dòng này"
+                    >
+                      <X size={16} />
+                    </button>
+                  )}
+                </div>
               </div>
               {lookups[idx] && (
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs">
@@ -393,8 +395,8 @@ function ReturnTab() {
           />
         )}
         {list.length ? (
-          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-            <table className="w-full text-sm">
+          <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <table className="w-full min-w-[540px] text-sm">
               <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
                 <tr>
                   <th className="px-4 py-3">Phiếu</th>

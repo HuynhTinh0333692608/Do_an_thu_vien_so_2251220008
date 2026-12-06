@@ -30,7 +30,7 @@
   50% { transform: translateY(-8px); }
 }
 
-html, body, #root { min-height: 100%; }
+html, body, #root { min-height: 100%; overflow-x: clip; }
 body {
   margin: 0;
   font-family: var(--font-sans);
