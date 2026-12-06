@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
@@ -324,6 +324,113 @@ async def analyze(
         }
     )
     return result
+
+
+class IsbnLookupIn(BaseModel):
+    isbn: str = Field(min_length=8, max_length=40)
+
+
+@router.post("/ai/lookup-isbn")
+def lookup_isbn_ai(
+    data: IsbnLookupIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles(*STAFF)),
+):
+    """Tra cứu sách tự động từ mã vạch ngang (ISBN-10 / ISBN-13) kết hợp Open Library, Google Books và Groq AI."""
+    import re as _re
+
+    clean_isbn = _re.sub(r"[^0-9Xx]", "", data.isbn or "").upper()
+    if len(clean_isbn) not in (10, 13):
+        raise HTTPException(400, "Mã ISBN chưa hợp lệ (cần đúng 10 hoặc 13 chữ số in trên mã vạch ngang sau bìa sách).")
+
+    cfg = get_settings(db)
+    categories = db.scalars(select(Category)).all()
+    shelves = db.scalars(select(Shelf)).all()
+    cat_names = [c.name for c in categories]
+
+    notes: list[str] = []
+    dup = db.scalar(select(Book).where(func.upper(Book.isbn) == clean_isbn).limit(1))
+    if dup:
+        notes.append(f'Lưu ý: Mã ISBN {clean_isbn} đã có trong kho (đầu sách TV-{dup.id:04d}: "{dup.title}"). Bạn có thể vào Quản lý sách để thêm bản sao mới thay vì tạo trùng.')
+
+    looked = book_lookup.lookup_by_isbn(clean_isbn)
+    title = author = summary = cover_url = ""
+    year = None
+    cat_id = categories[0].id if categories else None
+    shelf_id = shelves[0].id if shelves else None
+    conf = {"title": 0.5, "author": 0.5, "year": 0.5, "summary": 0.5, "category": 0.5}
+    summary_source = "ai_inferred"
+    summary_source_label = "Chưa tìm thấy trên kho quốc tế — Thủ thư bổ sung thông tin"
+
+    if looked and looked.get("title"):
+        title = str(looked.get("title") or "").strip()[:250]
+        author = str(looked.get("author") or "").strip()[:200]
+        year = looked.get("year")
+        cover_url = looked.get("coverUrl") or ""
+        desc = (looked.get("description") or "").strip()
+        src = looked.get("source") or "open_library"
+        src_name = "Google Books" if src == "google_books" else "Open Library"
+        summary_source = src
+        summary_source_label = f"Quét mã vạch ISBN ({src_name}) + AI biên tập"
+        conf.update({"title": 0.98, "author": 0.96 if author else 0.6, "year": 0.95 if year else 0.6})
+        notes.append(f"Đã tra cứu thành công mã vạch ISBN {clean_isbn} từ {src_name}.")
+
+        if desc and config.GROQ_API_KEY:
+            edited = groq_ai.summarize_grounded_description(title, author, desc)
+            summary = (edited or desc)[:1500]
+            conf["summary"] = 0.96
+        elif desc:
+            summary = desc[:1500]
+            conf["summary"] = 0.9
+
+        # Phân loại chuyên ngành tự động bằng Groq AI hoặc keyword
+        if config.GROQ_API_KEY:
+            g_meta = groq_ai.analyze_document_text(f"Nhan đề: {title}\nTác giả: {author}\nMô tả: {desc or summary}", title, cat_names)
+            if g_meta:
+                g_cat = _match_category(str(g_meta.get("category") or ""), categories)
+                if g_cat:
+                    cat_id = g_cat
+                    conf["category"] = 0.93
+                if not summary and g_meta.get("summary"):
+                    summary = str(g_meta["summary"])[:1500]
+                    conf["summary"] = 0.9
+    else:
+        notes.append(
+            f"Không tìm thấy mã ISBN {clean_isbn} trên Open Library / Google Books (thường gặp với sách Việt Nam đầu mã 978-604 hoặc giáo trình nội bộ). "
+            "Hệ thống đã điền sẵn mã ISBN — bạn chỉ cần nhập Nhan đề hoặc chụp ảnh bìa để AI đọc tiếp."
+        )
+
+    matched_shelf = next((s.id for s in shelves if s.category_id == cat_id), None)
+    if matched_shelf:
+        shelf_id = matched_shelf
+    cat_obj = next((c for c in categories if c.id == cat_id), None)
+    shelf_obj = next((s for s in shelves if s.id == shelf_id), None)
+    call_no = book_codes.build_call_number(cat_obj.name if cat_obj else "", author, year, title)
+    suggested_barcodes = book_codes.generate_next_barcodes(db, cat_obj.name if cat_obj else "", shelf_obj.code if shelf_obj else "", 1)
+
+    return {
+        "found": bool(looked and looked.get("title")),
+        "title": title,
+        "author": author,
+        "year": year,
+        "summary": summary,
+        "categoryId": cat_id,
+        "shelfId": shelf_id,
+        "isbn": clean_isbn,
+        "callNumber": call_no,
+        "suggestedBarcode": suggested_barcodes[0] if suggested_barcodes else "",
+        "coverUrl": cover_url,
+        "confidence": conf,
+        "lowConfidence": any(v < cfg["confidenceThreshold"] for v in conf.values()),
+        "rawText": f"ISBN: {clean_isbn}\nNhan đề: {title}\nTác giả: {author}",
+        "textLength": len(title) + len(summary),
+        "fileKind": "isbn",
+        "ocrAvailable": True,
+        "aiEngine": "groq" if config.GROQ_API_KEY else "local",
+        "summarySource": summary_source,
+        "summarySourceLabel": summary_source_label,
+        "notes": notes,
+    }
 
 
 # ---------------------------------------------------------------- Xuất bản / quản lý sách

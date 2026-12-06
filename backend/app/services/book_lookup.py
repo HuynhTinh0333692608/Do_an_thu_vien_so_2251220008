@@ -151,3 +151,93 @@ def lookup_book_metadata(title: str, author: str = "") -> dict | None:
     if ol and len(ol.get("description") or "") >= 35:
         return ol
     return gb or ol
+
+
+def lookup_by_isbn(raw_isbn: str) -> dict | None:
+    """Tra cứu dữ liệu sách chính xác theo mã vạch ngang ISBN-10 / ISBN-13 (Open Library + Google Books)."""
+    clean = re.sub(r"[^0-9Xx]", "", raw_isbn or "").upper()
+    if len(clean) not in (10, 13):
+        return None
+
+    # 1. Open Library Books API (miễn phí, không cần API Key, ổn định)
+    try:
+        with httpx.Client(timeout=7.0, follow_redirects=True) as client:
+            r = client.get(
+                "https://openlibrary.org/api/books",
+                params={"bibkeys": f"ISBN:{clean}", "format": "json", "jscmd": "data"},
+            )
+            if r.status_code == 200:
+                payload = r.json().get(f"ISBN:{clean}")
+                if payload and payload.get("title"):
+                    authors = ", ".join(a.get("name", "") for a in (payload.get("authors") or []) if a.get("name"))
+                    desc = ""
+                    excerpts = payload.get("excerpts") or []
+                    if excerpts and isinstance(excerpts[0], dict):
+                        desc = str(excerpts[0].get("text") or "")
+                    if not desc and payload.get("notes"):
+                        desc = str(payload.get("notes") or "")
+                    # Thử lấy mô tả đầy đủ từ work key nếu có
+                    if not desc:
+                        ed_r = client.get(f"https://openlibrary.org/isbn/{clean}.json")
+                        if ed_r.status_code == 200:
+                            ed = ed_r.json()
+                            works = ed.get("works") or []
+                            if works and isinstance(works[0], dict) and works[0].get("key"):
+                                wr = client.get(f"https://openlibrary.org{works[0]['key']}.json")
+                                if wr.status_code == 200:
+                                    wd = wr.json().get("description")
+                                    if isinstance(wd, dict):
+                                        desc = str(wd.get("value") or "")
+                                    elif isinstance(wd, str):
+                                        desc = wd
+                    desc = re.sub(r"\s+", " ", desc).strip()
+                    cover = (payload.get("cover") or {}).get("large") or (payload.get("cover") or {}).get("medium") or ""
+                    subjects = [s.get("name", "") for s in (payload.get("subjects") or [])[:5] if isinstance(s, dict) and s.get("name")]
+                    if not desc and subjects:
+                        desc = f"Chủ đề chính: {', '.join(subjects)}."
+                    return {
+                        "source": "open_library",
+                        "title": str(payload.get("title") or "").strip(),
+                        "author": authors,
+                        "isbn": clean,
+                        "year": _extract_year(payload.get("publish_date")),
+                        "pageCount": int(payload.get("number_of_pages") or 0),
+                        "description": desc[:2500],
+                        "coverUrl": cover,
+                        "infoLink": payload.get("url") or f"https://openlibrary.org/isbn/{clean}",
+                    }
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Open Library ISBN lookup lỗi: %s", exc)
+
+    # 2. Google Books API (dự phòng hoặc khi có API Key)
+    try:
+        import os
+
+        params = {"q": f"isbn:{clean}", "maxResults": 3}
+        gb_key = os.getenv("GOOGLE_BOOKS_API_KEY", "").strip()
+        if gb_key:
+            params["key"] = gb_key
+        with httpx.Client(timeout=6.0) as client:
+            r = client.get(GOOGLE_BOOKS_URL, params=params)
+            if r.status_code == 200:
+                items = r.json().get("items") or []
+                if items:
+                    vi = items[0].get("volumeInfo") or {}
+                    desc = re.sub(r"<[^>]+>", " ", str(vi.get("description") or "")).strip()
+                    desc = re.sub(r"\s+", " ", desc)
+                    imgs = vi.get("imageLinks") or {}
+                    return {
+                        "source": "google_books",
+                        "title": str(vi.get("title") or "").strip(),
+                        "author": ", ".join(vi.get("authors") or []),
+                        "isbn": clean,
+                        "year": _extract_year(vi.get("publishedDate")),
+                        "pageCount": int(vi.get("pageCount") or 0),
+                        "description": desc[:2500],
+                        "coverUrl": str(imgs.get("thumbnail") or imgs.get("smallThumbnail") or "").replace("http://", "https://"),
+                        "infoLink": vi.get("infoLink") or "",
+                    }
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Google Books ISBN lookup lỗi: %s", exc)
+
+    return None

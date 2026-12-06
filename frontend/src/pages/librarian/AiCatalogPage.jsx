@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
-import { CheckCircle2, Cpu, FileText, FileUp, Image as ImageIcon, LoaderCircle, RotateCcw, ScanText, Sparkles, Tags, TriangleAlert } from "lucide-react";
+import { Barcode, BookPlus, Camera, CheckCircle2, Cpu, FileText, FileUp, Image as ImageIcon, LoaderCircle, RotateCcw, ScanLine, ScanText, Search, Sparkles, Tags, TriangleAlert } from "lucide-react";
+import BarcodeScannerModal from "../../components/BarcodeScannerModal";
 import { PageHeader } from "../../components/ui";
 import { useLibrary } from "../../context/libraryContext";
 import { api } from "../../services/api";
@@ -24,6 +25,8 @@ export default function AiCatalogPage() {
   const [statusMsg, setStatusMsg] = useState("");
   const [manualCover, setManualCover] = useState(null);
   const [manualCoverUrl, setManualCoverUrl] = useState(null);
+  const [isbnInput, setIsbnInput] = useState("");
+  const [isbnScanOpen, setIsbnScanOpen] = useState(false);
   const inputRef = useRef(null);
   const manualCoverRef = useRef(null);
 
@@ -45,6 +48,8 @@ export default function AiCatalogPage() {
     setForm({
       title: "",
       author: "",
+      isbn: "",
+      callNumber: "",
       year: "",
       summary: "",
       categoryId: categories[0]?.id || "",
@@ -56,6 +61,41 @@ export default function AiCatalogPage() {
       access: "internal",
     });
     setStage("review");
+  };
+
+  const startIsbnLookup = async (rawCode) => {
+    const clean = String(rawCode ?? isbnInput).trim();
+    if (!clean) return;
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setFile(null);
+    setPreviewUrl(null);
+    setStatusMsg(`Đang tra cứu mã vạch ISBN ${clean} qua Open Library / Google Books & Groq AI...`);
+    setStage("processing");
+    try {
+      const d = await api.post("/ai/lookup-isbn", { isbn: clean });
+      setAi(d);
+      const firstShelf = d.shelfId || shelves.find((s) => s.categoryId === d.categoryId)?.id || shelves[0]?.id || "";
+      setForm({
+        title: d.title || "",
+        author: d.author || "",
+        isbn: d.isbn || clean,
+        callNumber: d.callNumber || "",
+        year: d.year ? String(d.year) : "",
+        summary: d.summary || "",
+        categoryId: d.categoryId || categories[0]?.id || "",
+        shelfId: firstShelf,
+        hasPhysical: true,
+        barcode: d.suggestedBarcode || "",
+        copies: 1,
+        price: "",
+        access: "internal",
+      });
+      setIsbnInput("");
+      setStage("review");
+    } catch (err) {
+      run({ ok: false, message: err.message || "Không tra cứu được mã ISBN." });
+      setStage("idle");
+    }
   };
 
   const start = async (f) => {
@@ -226,38 +266,168 @@ export default function AiCatalogPage() {
       <PageHeader title="Biên mục AI" subtitle="Tải PDF, Word (.docx) hoặc ảnh bìa/mục lục — hệ thống tự trích xuất metadata để đối chiếu và xuất bản." />
 
       {stage === "idle" && (
-        <div className="space-y-4">
-          <div
-            onDragOver={(e) => {
-              e.preventDefault();
-              setDrag(true);
-            }}
-            onDragLeave={() => setDrag(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setDrag(false);
-              start(e.dataTransfer.files?.[0]);
-            }}
-            onClick={() => inputRef.current?.click()}
-            className={`flex cursor-pointer flex-col items-center justify-center rounded-3xl border-2 border-dashed px-6 py-20 text-center transition ${drag ? "border-red-500 bg-red-50" : "border-red-200 bg-white hover:border-red-400 hover:bg-red-50/40"}`}
-          >
-            <input ref={inputRef} type="file" hidden accept=".pdf,.doc,.docx,image/*" onChange={(e) => start(e.target.files?.[0])} />
-            <span className="mb-4 rounded-2xl bg-red-50 p-4 text-red-700 ring-1 ring-red-100">
-              <FileUp size={36} />
-            </span>
-            <p className="text-lg font-bold text-slate-900">Kéo thả tệp vào đây hoặc bấm để chọn</p>
-            <p className="mt-1 text-sm text-slate-500">Hỗ trợ PDF, Word (.docx) và ảnh bìa/mục lục (JPG, PNG — tự động OCR Tiếng Việt)</p>
-            <div className="mt-6 flex flex-wrap justify-center gap-2 text-xs text-slate-500">
-              <span className="rounded-full bg-slate-100 px-3 py-1">PyMuPDF / Tesseract.js OCR</span>
-              <span className="rounded-full bg-slate-100 px-3 py-1">Trích xuất Metadata</span>
-              <span className="rounded-full bg-slate-100 px-3 py-1">Phân loại chuyên ngành</span>
+        <div className="space-y-6">
+          {/* Thanh quy trình 3 bước hiện đại */}
+          <div className="grid gap-3 rounded-2xl border border-red-100 bg-gradient-to-r from-red-50/80 via-white to-amber-50/60 p-4 shadow-xs sm:grid-cols-3">
+            {[
+              { n: "01", t: "Chọn 1 trong 3 cách nhập", d: "Tải tệp/Ảnh bìa · Quét mã vạch ISBN · Nhập tay" },
+              { n: "02", t: "AI trích xuất & đối chiếu", d: "Groq Vision/LLM + Open Library + Google Books" },
+              { n: "03", t: "Sinh 3 lớp mã & Xuất bản", d: "Tự sinh ISBN, DDC xếp giá & Mã cá biệt DAU" },
+            ].map((s) => (
+              <div key={s.n} className="flex items-start gap-3">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-red-700 font-mono text-xs font-extrabold text-white shadow-xs">
+                  {s.n}
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold text-slate-900">{s.t}</p>
+                  <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500">{s.d}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* 3 phương thức biên mục cân đối, đẹp mắt */}
+          <div className="grid gap-5 lg:grid-cols-3">
+            {/* Cách 1: Kéo thả PDF / Word / Ảnh bìa */}
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDrag(true);
+              }}
+              onDragLeave={() => setDrag(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDrag(false);
+                start(e.dataTransfer.files?.[0]);
+              }}
+              onClick={() => inputRef.current?.click()}
+              className={`group flex cursor-pointer flex-col justify-between rounded-3xl border-2 border-dashed p-6 transition ${
+                drag
+                  ? "border-red-600 bg-red-50/80 shadow-md"
+                  : "border-red-200 bg-white hover:border-red-400 hover:bg-red-50/30 hover:shadow-md"
+              }`}
+            >
+              <input ref={inputRef} type="file" hidden accept=".pdf,.doc,.docx,image/*" onChange={(e) => start(e.target.files?.[0])} />
+              <div>
+                <div className="mb-4 flex items-center justify-between">
+                  <span className="rounded-2xl bg-gradient-to-br from-red-700 to-rose-600 p-3 text-white shadow-md shadow-red-700/20">
+                    <FileUp size={24} />
+                  </span>
+                  <span className="rounded-full bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700 ring-1 ring-red-200">
+                    Cách 1 · Phổ biến
+                  </span>
+                </div>
+                <h3 className="text-base font-extrabold text-slate-900">Tải PDF, Word hoặc Ảnh bìa</h3>
+                <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
+                  Kéo thả tệp vào đây hoặc bấm chọn. <b>Groq Vision AI</b> tự đọc bìa sách giấy (JPG/PNG) hoặc phân tích nội dung tệp số (PDF, .docx).
+                </p>
+              </div>
+              <div className="mt-5 space-y-3">
+                <div className="flex flex-wrap gap-1.5 text-[11px] text-slate-600">
+                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-medium">PDF / Word</span>
+                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-medium">Ảnh bìa OCR</span>
+                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-medium">Groq Vision</span>
+                </div>
+                <div className="flex items-center justify-center gap-2 rounded-xl bg-red-700 py-2.5 text-xs font-bold text-white transition group-hover:bg-red-800">
+                  <FileUp size={15} /> Chọn tệp hoặc kéo thả vào đây
+                </div>
+              </div>
+            </div>
+
+            {/* Cách 2 (MỚI): Quét mã vạch ngang ISBN / QR → AI tự tra cứu dữ liệu */}
+            <div className="flex flex-col justify-between rounded-3xl border border-indigo-200/90 bg-gradient-to-b from-indigo-50/50 via-white to-white p-6 shadow-sm transition hover:border-indigo-300 hover:shadow-md">
+              <div>
+                <div className="mb-4 flex items-center justify-between">
+                  <span className="rounded-2xl bg-gradient-to-br from-indigo-600 to-blue-600 p-3 text-white shadow-md shadow-indigo-600/20">
+                    <Barcode size={24} />
+                  </span>
+                  <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-[11px] font-bold text-indigo-700 ring-1 ring-indigo-200">
+                    Cách 2 · Mới · Siêu nhanh
+                  </span>
+                </div>
+                <h3 className="text-base font-extrabold text-slate-900">Quét mã vạch ngang (ISBN / QR)</h3>
+                <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
+                  Dùng camera điện thoại/webcam quét mã vạch ngang sau bìa sách (<b>ISBN-13 / EAN-13</b>) hoặc nhập số ISBN — AI tự tra cứu tên sách, tác giả, tóm tắt & xếp kệ.
+                </p>
+              </div>
+              <div className="mt-5 space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => setIsbnScanOpen(true)}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-indigo-700"
+                >
+                  <Camera size={15} /> Mở Camera quét mã vạch ngang
+                </button>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    startIsbnLookup();
+                  }}
+                  className="flex gap-1.5"
+                >
+                  <div className="relative flex-1">
+                    <ScanLine size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input
+                      value={isbnInput}
+                      onChange={(e) => setIsbnInput(e.target.value)}
+                      placeholder="Hoặc gõ ISBN: 9780132350884"
+                      className={`${inputCls} !py-2 !pl-8 !text-xs font-mono`}
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={!isbnInput.trim()}
+                    className={`${btnSecondary} !px-3 !py-2 !text-xs shrink-0`}
+                  >
+                    <Search size={14} /> Tìm
+                  </button>
+                </form>
+              </div>
+            </div>
+
+            {/* Cách 3: Nhập thủ công sách giấy truyền thống */}
+            <div className="flex flex-col justify-between rounded-3xl border border-slate-200 bg-white p-6 shadow-sm transition hover:border-slate-300 hover:shadow-md">
+              <div>
+                <div className="mb-4 flex items-center justify-between">
+                  <span className="rounded-2xl bg-slate-900 p-3 text-white shadow-md shadow-slate-900/15">
+                    <BookPlus size={24} />
+                  </span>
+                  <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-600">
+                    Cách 3 · Sách nội bộ
+                  </span>
+                </div>
+                <h3 className="text-base font-extrabold text-slate-900">Nhập thủ công sách giấy</h3>
+                <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
+                  Dành cho giáo trình lưu hành nội bộ trường, đồ án hoặc sách cũ không có tệp số hay mã vạch ISBN. Vẫn hỗ trợ tải ảnh bìa và tự sinh 3 lớp mã sách chuẩn DAU.
+                </p>
+              </div>
+              <div className="mt-5 space-y-3">
+                <div className="flex flex-wrap gap-1.5 text-[11px] text-slate-500">
+                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-medium">Giáo trình nội bộ</span>
+                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-medium">Tự sinh mã DDC/ĐKCB</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={startManual}
+                  className={`${btnSecondary} w-full !py-2.5 !text-xs font-bold`}
+                >
+                  <BookPlus size={15} /> Mở biểu mẫu nhập thủ công
+                </button>
+              </div>
             </div>
           </div>
-          <div className="flex justify-center">
-            <button type="button" onClick={startManual} className={btnSecondary}>
-              Hoặc nhập thủ công sách giấy truyền thống (không cần tệp / ảnh bìa)
-            </button>
-          </div>
+
+          {isbnScanOpen && (
+            <BarcodeScannerModal
+              title="Quét mã vạch ngang (ISBN / EAN-13) sau bìa sách"
+              wideBox
+              onScan={(code) => {
+                setIsbnInput(code);
+                startIsbnLookup(code);
+              }}
+              onClose={() => setIsbnScanOpen(false)}
+            />
+          )}
         </div>
       )}
 

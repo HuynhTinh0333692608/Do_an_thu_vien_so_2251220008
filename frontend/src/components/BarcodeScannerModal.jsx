@@ -4,8 +4,8 @@ import { Html5Qrcode } from "html5-qrcode";
 import { Modal } from "./ui";
 import { btnSecondary } from "../utils/styles";
 
-/** Quét mã vạch / QR bằng Webcam laptop (html5-qrcode). */
-export default function BarcodeScannerModal({ title = "Quét mã vạch / QR bằng Webcam", onScan, onClose }) {
+/** Quét mã vạch ngang (ISBN / EAN-13 / CODE-128) & QR bằng Webcam / Camera điện thoại (html5-qrcode). */
+export default function BarcodeScannerModal({ title = "Quét mã vạch / QR bằng Camera", wideBox = false, onScan, onClose }) {
   const regionId = useId().replace(/:/g, "");
   const [error, setError] = useState("");
 
@@ -19,7 +19,10 @@ export default function BarcodeScannerModal({ title = "Quét mã vạch / QR b�
       onScan(decoded.trim());
       onClose();
     };
-    const cfg = { fps: 10, qrbox: { width: 240, height: 240 } };
+    const cfg = {
+      fps: 12,
+      qrbox: wideBox ? { width: 290, height: 150 } : { width: 240, height: 240 },
+    };
     scanner
       .start({ facingMode: "environment" }, cfg, onDecoded, () => {})
       .catch(() => scanner.start({ facingMode: "user" }, cfg, onDecoded, () => {}))
