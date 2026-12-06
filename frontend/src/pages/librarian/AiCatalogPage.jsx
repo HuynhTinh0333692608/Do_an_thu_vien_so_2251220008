@@ -27,6 +27,7 @@ export default function AiCatalogPage() {
   const [manualCoverUrl, setManualCoverUrl] = useState(null);
   const [isbnInput, setIsbnInput] = useState("");
   const [isbnScanOpen, setIsbnScanOpen] = useState(false);
+  const [manualIsbnScanOpen, setManualIsbnScanOpen] = useState(false);
   const inputRef = useRef(null);
   const manualCoverRef = useRef(null);
 
@@ -560,9 +561,19 @@ export default function AiCatalogPage() {
                   <input type="number" value={form.year} onChange={(e) => set("year", e.target.value)} className={`${inputCls} ${ring("year")}`} />
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
-                  <label className={labelCls}>Mã ISBN (10 / 13 số)</label>
+                  <div className="mb-1 flex items-center justify-between">
+                    <label className={`${labelCls} !mb-0`}>Mã ISBN (10 / 13 số)</label>
+                    <button
+                      type="button"
+                      onClick={() => setManualIsbnScanOpen(true)}
+                      className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-700 hover:underline"
+                      title="Quét mã vạch chỉ để điền số ISBN, không tự suy diễn các ô khác"
+                    >
+                      <Camera size={12} /> Quét lấy số ISBN
+                    </button>
+                  </div>
                   <input value={form.isbn || ""} onChange={(e) => set("isbn", e.target.value)} placeholder="VD: 9786043123456" className={`${inputCls} font-mono`} />
                 </div>
                 <div>
@@ -575,6 +586,17 @@ export default function AiCatalogPage() {
                   <input value={form.callNumber || ""} onChange={(e) => set("callNumber", e.target.value)} placeholder="VD: 006.3 NGU 2024" className={`${inputCls} font-mono font-bold`} />
                 </div>
               </div>
+              {manualIsbnScanOpen && (
+                <BarcodeScannerModal
+                  title="Quét mã vạch lấy số ISBN (chỉ điền số, không suy diễn)"
+                  wideBox
+                  onScan={(code) => {
+                    const onlyIsbn = String(code || "").replace(/[^0-9Xx]/g, "").toUpperCase();
+                    set("isbn", onlyIsbn || code);
+                  }}
+                  onClose={() => setManualIsbnScanOpen(false)}
+                />
+              )}
               <div>
                 <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
                   <label className={`${labelCls} !mb-0`}>Tóm tắt {confBadge("summary")}</label>
