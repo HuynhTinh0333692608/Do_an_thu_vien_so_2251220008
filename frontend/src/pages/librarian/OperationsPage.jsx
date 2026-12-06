@@ -42,6 +42,15 @@ export default function OperationsPage() {
 
 /* ==================== 1. ĐỀ XUẤT BỔ SUNG SÁCH (ACQUISITIONS) ==================== */
 const STEP_ORDER = ["PENDING", "APPROVED", "ORDERED", "RECEIVED"];
+const REASON_PRESETS = [
+  "Phục vụ giảng dạy học phần chuyên ngành",
+  "Bổ sung giáo trình chính khóa theo đề cương",
+  "Tài liệu tham khảo Đồ án tốt nghiệp / NCKH",
+  "Nhu cầu sinh viên mượn cao – kho hiện thiếu bản",
+  "Thay thế bản in cũ / hư hỏng trong kho",
+  "Cập nhật ấn bản mới nhất theo chương trình đào tạo",
+  "Phục vụ ôn thi và thực hành chuyên môn",
+];
 
 function exportExcel(filename, sheetTitle, headers, rows) {
   const esc = (v) =>
@@ -258,12 +267,32 @@ function RequestsTab() {
           <input
             value={newReq.reason}
             onChange={(e) => setNewReq({ ...newReq, reason: e.target.value })}
-            placeholder="Lý do / Môn học sử dụng"
+            placeholder="Lý do / Môn học sử dụng (hoặc chọn nhanh bên dưới)"
             className={`${inputCls} sm:col-span-5`}
           />
           <button type="submit" className={btnPrimary}>
             Lưu đề xuất
           </button>
+          <div className="col-span-full flex flex-wrap items-center gap-1.5 pt-1">
+            <span className="text-xs font-semibold text-slate-500">Chọn nhanh lý do:</span>
+            {REASON_PRESETS.map((preset) => {
+              const active = newReq.reason === preset;
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setNewReq({ ...newReq, reason: preset })}
+                  className={`rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+                    active
+                      ? "border-red-600 bg-red-700 text-white shadow-sm"
+                      : "border-red-200 bg-white text-slate-700 hover:border-red-400 hover:bg-red-50 hover:text-red-800"
+                  }`}
+                >
+                  {preset}
+                </button>
+              );
+            })}
+          </div>
         </form>
       )}
 

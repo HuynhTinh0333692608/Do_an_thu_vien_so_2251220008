@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Banknote, Camera, CircleCheck, CircleX, ClipboardCheck, Footprints, Printer, ScanLine, Ticket, Undo2, UserRound } from "lucide-react";
+import { Banknote, Camera, CircleCheck, CircleX, ClipboardCheck, Footprints, Plus, Printer, ScanLine, Ticket, Undo2, UserRound, X } from "lucide-react";
 import BarcodeScannerModal from "../../components/BarcodeScannerModal";
 import ReaderCodePicker from "../../components/ReaderCodePicker";
 import { EmptyState, PageHeader, Pill, Tabs } from "../../components/ui";
@@ -109,29 +109,110 @@ function ReservationPickup() {
 function WalkIn() {
   const { readers, config, actions } = useLibrary();
   const [userId, setUserId] = useState("");
-  const [barcode, setBarcode] = useState("");
-  const [scanOpen, setScanOpen] = useState(false);
-  const [lookup, setLookup] = useState(null);
+  const [barcodes, setBarcodes] = useState([""]);
+  const [scanIdx, setScanIdx] = useState(null);
+  const [lookups, setLookups] = useState({});
+  const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
 
   const selectedId = readers.some((r) => r.id === Number(userId)) ? Number(userId) : "";
   const user = readers.find((u) => u.id === selectedId);
   const { limit, days } = readerLimits(user, config);
+  const remaining = user ? Math.max(0, limit - user.used) : Math.max(config.studentLimit || 2, config.lecturerLimit || 3);
+  const maxSlots = user ? Math.max(1, remaining) : remaining;
 
-  const checkBarcode = async () => {
-    if (!barcode.trim()) return setLookup(null);
-    const r = await actions.lookupCopy(barcode);
-    setLookup(r.ok ? { ok: true, copy: r.data } : { ok: false, message: r.message });
+  const handleSelectUser = (nextId) => {
+    setUserId(nextId);
+    setResult(null);
+    const nextUser = readers.find((u) => u.id === Number(nextId));
+    if (nextUser) {
+      const lim = readerLimits(nextUser, config).limit;
+      const rem = Math.max(1, lim - nextUser.used);
+      setBarcodes((prev) => (prev.length > rem ? prev.slice(0, rem) : prev));
+    }
+  };
+
+  const updateBarcode = (idx, val) => {
+    setBarcodes((prev) => prev.map((b, i) => (i === idx ? val : b)));
+    setLookups((prev) => {
+      const next = { ...prev };
+      delete next[idx];
+      return next;
+    });
+  };
+
+  const addBarcodeSlot = () => {
+    if (barcodes.length >= maxSlots || (user && remaining <= 0)) return;
+    setBarcodes((prev) => [...prev, ""]);
+  };
+
+  const removeBarcodeSlot = (idx) => {
+    if (barcodes.length <= 1) return;
+    setBarcodes((prev) => prev.filter((_, i) => i !== idx));
+    setLookups({});
+  };
+
+  const checkBarcode = async (idx, codeOverride) => {
+    const code = (codeOverride ?? barcodes[idx] ?? "").trim();
+    if (!code) {
+      setLookups((prev) => {
+        const next = { ...prev };
+        delete next[idx];
+        return next;
+      });
+      return;
+    }
+    const r = await actions.lookupCopy(code);
+    setLookups((prev) => ({
+      ...prev,
+      [idx]: r.ok ? { ok: true, copy: r.data } : { ok: false, message: r.message },
+    }));
   };
 
   const submit = async (e) => {
     e.preventDefault();
     if (!selectedId) return setResult({ ok: false, message: "Vui lòng nhập và chọn Mã số độc giả (MSSV / Mã GV)." });
-    const res = await actions.borrowWalkIn(selectedId, barcode);
-    setResult(res);
-    if (res.ok) {
-      setBarcode("");
-      setLookup(null);
+    const cleaned = barcodes.map((b) => b.trim()).filter(Boolean);
+    if (!cleaned.length) return setResult({ ok: false, message: "Vui lòng nhập hoặc quét ít nhất 01 mã cá biệt." });
+    if (remaining <= 0) {
+      return setResult({ ok: false, message: `Độc giả đã dùng hết hạn mức (${user.used}/${limit} cuốn) theo quy định.` });
+    }
+    if (cleaned.length > remaining) {
+      return setResult({ ok: false, message: `Độc giả chỉ được mượn thêm tối đa ${remaining} cuốn theo quy định (hạn mức ${user.used}/${limit}).` });
+    }
+    const uniq = new Set(cleaned.map((c) => c.toLowerCase()));
+    if (uniq.size !== cleaned.length) {
+      return setResult({ ok: false, message: "Có mã cá biệt bị trùng lặp trong danh sách mượn. Vui lòng kiểm tra lại." });
+    }
+
+    setBusy(true);
+    setResult(null);
+    const okCodes = [];
+    const errors = [];
+    for (const code of cleaned) {
+      const res = await actions.borrowWalkIn(selectedId, code);
+      if (res.ok) okCodes.push(code);
+      else errors.push(`${code}: ${res.message}`);
+    }
+    setBusy(false);
+
+    if (errors.length === 0) {
+      setResult({
+        ok: true,
+        message: okCodes.length > 1
+          ? `Đã lập phiếu mượn thành công ${okCodes.length} cuốn (${okCodes.join(", ")}).`
+          : `Đã lập phiếu mượn thành công cho mã ${okCodes[0]}.`,
+      });
+      setBarcodes([""]);
+      setLookups({});
+    } else {
+      const remainingCodes = cleaned.filter((c) => !okCodes.includes(c));
+      setBarcodes(remainingCodes.length ? remainingCodes : [""]);
+      setLookups({});
+      setResult({
+        ok: false,
+        message: (okCodes.length ? `Đã mượn thành công ${okCodes.length} cuốn (${okCodes.join(", ")}). Lỗi: ` : "") + errors.join(" | "),
+      });
     }
   };
 
@@ -139,65 +220,110 @@ function WalkIn() {
     return <EmptyState icon={UserRound} title="Chưa có tài khoản độc giả nào" hint="Admin thêm tài khoản độc giả trong Quản lý người dùng." />;
   }
 
+  const filledCount = barcodes.filter((b) => b.trim()).length;
+  const canAddMore = barcodes.length < maxSlots && (!user || remaining > 0);
+
   return (
     <div className="grid gap-6 lg:grid-cols-2">
       <form onSubmit={submit} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
         <ReaderCodePicker
           readers={readers}
           value={selectedId}
-          onChange={setUserId}
+          onChange={handleSelectUser}
           label="Nhập MSSV / Mã GV độc giả"
         />
         {user && (
-          <div className="flex items-center gap-3 rounded-xl bg-slate-50 p-3 text-xs text-slate-600">
+          <div className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-50 p-3 text-xs text-slate-600">
             <UserRound size={16} className="text-blue-600" />
             <span>
-              Hạn mức gộp: <b>{user.used}/{limit}</b> cuốn · mượn <b>{days} ngày</b> ({TYPE_LABEL[user.type]})
+              Hạn mức gộp: <b>{user.used}/{limit}</b> cuốn · còn được mượn tối đa{" "}
+              <b className={remaining === 0 ? "text-rose-600" : "text-emerald-700"}>{remaining} cuốn</b> · hạn <b>{days} ngày</b> ({TYPE_LABEL[user.type]})
               {user.unpaid > 0 && <span className="ml-2 font-bold text-rose-600">· Nợ phạt {formatVND(user.unpaid)}</span>}
             </span>
           </div>
         )}
-        <div>
-          <label className={labelCls}>Quét / nhập mã cá biệt (Barcode)</label>
-          <div className="flex gap-2">
-            <div className="relative flex-1">
-              <ScanLine size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input value={barcode} onChange={(e) => setBarcode(e.target.value)} placeholder="VD: TV-001" className={`${inputCls} !pl-10 font-mono`} />
-            </div>
-            <button type="button" onClick={() => setScanOpen(true)} className={btnSecondary} title="Quét QR/Barcode bằng Webcam">
-              <Camera size={16} /> Webcam
-            </button>
-            <button type="button" onClick={checkBarcode} className={btnSecondary}>
-              Kiểm tra
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className={`${labelCls} !mb-0`}>
+              Quét / nhập mã cá biệt (Barcode) — {barcodes.length}/{maxSlots} cuốn
+            </label>
+            <button
+              type="button"
+              disabled={!canAddMore}
+              onClick={addBarcodeSlot}
+              className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-bold text-red-700 transition hover:bg-red-100 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400"
+              title={canAddMore ? "Thêm dòng để mượn thêm sách trong hạn mức quy định" : "Đã đạt số lượng tối đa theo hạn mức quy định"}
+            >
+              <Plus size={14} /> Thêm sách
             </button>
           </div>
+
+          {barcodes.map((code, idx) => (
+            <div key={idx} className="space-y-1.5">
+              <div className="flex items-center gap-2">
+                {barcodes.length > 1 && (
+                  <span className="flex h-8 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-100 font-mono text-xs font-bold text-slate-600">
+                    #{idx + 1}
+                  </span>
+                )}
+                <div className="relative flex-1">
+                  <ScanLine size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    value={code}
+                    onChange={(e) => updateBarcode(idx, e.target.value)}
+                    placeholder={`VD: TV-00${idx + 1}`}
+                    className={`${inputCls} !pl-10 font-mono`}
+                  />
+                </div>
+                <button type="button" onClick={() => setScanIdx(idx)} className={btnSecondary} title="Quét QR/Barcode bằng Webcam">
+                  <Camera size={16} /> Webcam
+                </button>
+                <button type="button" onClick={() => checkBarcode(idx)} className={btnSecondary}>
+                  Kiểm tra
+                </button>
+                {barcodes.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => removeBarcodeSlot(idx)}
+                    className="rounded-xl border border-slate-200 p-2.5 text-slate-400 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+                    title="Xóa dòng này"
+                  >
+                    <X size={16} />
+                  </button>
+                )}
+              </div>
+              {lookups[idx] && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs">
+                  {lookups[idx].ok ? (
+                    <div className="flex items-center justify-between gap-2">
+                      <span>
+                        <b className="font-mono">{lookups[idx].copy.barcode}</b> — {lookups[idx].copy.title}
+                      </span>
+                      <Pill className={COPY_STATUS_STYLE[lookups[idx].copy.status]}>{lookups[idx].copy.status}</Pill>
+                    </div>
+                  ) : (
+                    <p className="text-rose-600">{lookups[idx].message}</p>
+                  )}
+                </div>
+              )}
+            </div>
+          ))}
         </div>
-        {scanOpen && (
+
+        {scanIdx !== null && (
           <BarcodeScannerModal
-            title="Quét mã sách (QR / Barcode)"
+            title={`Quét mã sách #${scanIdx + 1} (QR / Barcode)`}
             onScan={(code) => {
-              setBarcode(code);
-              actions.lookupCopy(code).then((r) => setLookup(r.ok ? { ok: true, copy: r.data } : { ok: false, message: r.message }));
+              const targetIdx = scanIdx;
+              updateBarcode(targetIdx, code);
+              checkBarcode(targetIdx, code);
             }}
-            onClose={() => setScanOpen(false)}
+            onClose={() => setScanIdx(null)}
           />
         )}
-        {lookup && (
-          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
-            {lookup.ok ? (
-              <div className="flex items-center justify-between gap-2">
-                <span>
-                  <b className="font-mono">{lookup.copy.barcode}</b> — {lookup.copy.title}
-                </span>
-                <Pill className={COPY_STATUS_STYLE[lookup.copy.status]}>{lookup.copy.status}</Pill>
-              </div>
-            ) : (
-              <p className="text-rose-600">{lookup.message}</p>
-            )}
-          </div>
-        )}
-        <button type="submit" className={`${btnPrimary} w-full`}>
-          Xác nhận mượn
+
+        <button type="submit" disabled={busy || (user && remaining <= 0)} className={`${btnPrimary} w-full`}>
+          {busy ? "Đang xử lý…" : filledCount > 1 ? `Xác nhận mượn (${filledCount} cuốn)` : "Xác nhận mượn"}
         </button>
         {result && (
           <div className={`flex items-start gap-2 rounded-xl border p-3 text-sm ${result.ok ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-rose-200 bg-rose-50 text-rose-800"}`}>
@@ -212,6 +338,7 @@ function WalkIn() {
         <ul className="list-disc space-y-1.5 pl-5 text-xs leading-relaxed">
           <li>Tự động kiểm tra tài khoản bị đình chỉ hoặc còn tiền phạt chưa đóng.</li>
           <li>Kiểm tra hạn mức gộp (đang mượn + đang giữ chỗ): SV {config.studentLimit} cuốn/{config.studentDays} ngày; GV {config.lecturerLimit} cuốn/{config.lecturerDays} ngày.</li>
+          <li>Bấm <b>+ Thêm sách</b> để lập phiếu nhiều cuốn cùng lúc — hệ thống tự động giới hạn đúng theo số cuốn còn lại trong hạn mức của độc giả.</li>
           <li>Chặn Walk-in nếu bản sao đang ở trạng thái <b>RESERVED</b> (đã có người đặt giữ chỗ trước).</li>
         </ul>
       </div>

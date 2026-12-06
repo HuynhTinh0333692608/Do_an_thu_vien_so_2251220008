@@ -48,72 +48,74 @@ export default function AuthPage() {
   };
 
   return (
-    <div className="grid min-h-screen bg-[#faf7f7] lg:grid-cols-12">
-      {/* Cột trái: Hero thương hiệu Đỏ Đô hiện đại */}
-      <aside className="relative hidden overflow-hidden lg:col-span-7 lg:flex lg:flex-col lg:justify-between">
-        <div className="absolute inset-0 bg-cover bg-center scale-105" style={{ backgroundImage: "url(/library-hero.jpg)" }} />
-        <div className="absolute inset-0 bg-gradient-to-br from-[#2a070b]/95 via-[#7f1d1d]/90 to-[#9f1239]/85" />
-        <div className="pointer-events-none absolute -left-24 -top-24 h-96 w-96 rounded-full bg-rose-500/20 blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-24 right-0 h-96 w-96 rounded-full bg-amber-400/15 blur-3xl" />
+    <div className="relative min-h-screen overflow-hidden">
+      {/* Nền đỏ đô phủ toàn màn hình */}
+      <div className="absolute inset-0 bg-cover bg-center scale-105" style={{ backgroundImage: "url(/library-hero.jpg)" }} />
+      <div className="absolute inset-0 bg-gradient-to-br from-[#2a070b]/95 via-[#7f1d1d]/92 to-[#9f1239]/88" />
+      <div className="pointer-events-none absolute -left-24 -top-24 h-96 w-96 rounded-full bg-rose-500/20 blur-3xl" />
+      <div className="pointer-events-none absolute -bottom-24 right-0 h-96 w-96 rounded-full bg-amber-400/15 blur-3xl" />
 
-        <div className="relative flex h-full flex-col justify-between p-12 xl:p-16 text-white">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3.5">
-              <span className="rounded-2xl bg-white/15 p-3 ring-1 ring-white/25 backdrop-blur-md">
-                <Library size={26} />
+      <div className="relative grid min-h-screen lg:grid-cols-12">
+        {/* Cột trái: Hero thương hiệu Đỏ Đô hiện đại */}
+        <aside className="hidden lg:col-span-7 lg:flex lg:flex-col lg:justify-between">
+          <div className="flex h-full flex-col justify-between p-12 xl:p-16 text-white">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3.5">
+                <span className="rounded-2xl bg-white/15 p-3 ring-1 ring-white/25 backdrop-blur-md">
+                  <Library size={26} />
+                </span>
+                <div className="leading-tight">
+                  <p className="text-lg font-extrabold tracking-tight">THƯ VIỆN SỐ AI</p>
+                  <p className="text-xs font-medium text-rose-200">Trường Đại học Kiến trúc Đà Nẵng</p>
+                </div>
+              </div>
+              <span className="rounded-full bg-white/10 px-3.5 py-1.5 text-xs font-semibold text-rose-100 ring-1 ring-white/20 backdrop-blur-md">
+                Cổng nội bộ · DAU
               </span>
-              <div className="leading-tight">
-                <p className="text-lg font-extrabold tracking-tight">THƯ VIỆN SỐ AI</p>
-                <p className="text-xs font-medium text-rose-200">Trường Đại học Kiến trúc Đà Nẵng</p>
+            </div>
+
+            <div className="my-auto py-10">
+              <p className="mb-5 inline-flex items-center gap-2 rounded-full bg-white/12 px-4 py-1.5 text-xs font-semibold text-amber-200 ring-1 ring-white/20 backdrop-blur-md">
+                <Sparkles size={14} className="text-amber-300" /> Groq Vision AI · Tìm kiếm ngữ nghĩa · Thư viện số 3 cấp
+              </p>
+              <h1 className="max-w-xl text-4xl font-extrabold leading-[1.18] tracking-tight xl:text-5xl">
+                Tri thức trong tầm tay,
+                <span className="mt-1 block bg-gradient-to-r from-amber-200 via-rose-100 to-white bg-clip-text text-transparent">
+                  quản lý thư viện thông minh.
+                </span>
+              </h1>
+              <p className="mt-4 max-w-lg text-sm leading-relaxed text-rose-100/85">
+                Nền tảng hợp nhất quản lý sách giấy truyền thống và thư viện học liệu số tích hợp Trí tuệ nhân tạo dành cho sinh viên, giảng viên và thủ thư.
+              </p>
+
+              <div className="mt-8 grid gap-3.5">
+                {FEATURES.map((ft) => (
+                  <div
+                    key={ft.title}
+                    className="flex items-start gap-4 rounded-2xl border border-white/15 bg-white/10 p-4 backdrop-blur-md transition hover:bg-white/15"
+                  >
+                    <span className="rounded-xl bg-white/15 p-2.5 text-amber-200 ring-1 ring-white/20">
+                      <ft.icon size={20} />
+                    </span>
+                    <div>
+                      <p className="text-sm font-bold text-white">{ft.title}</p>
+                      <p className="mt-0.5 text-xs leading-relaxed text-rose-100/80">{ft.text}</p>
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
-            <span className="rounded-full bg-white/10 px-3.5 py-1.5 text-xs font-semibold text-rose-100 ring-1 ring-white/20 backdrop-blur-md">
-              Cổng nội bộ · DAU
-            </span>
-          </div>
 
-          <div className="my-auto py-10">
-            <p className="mb-5 inline-flex items-center gap-2 rounded-full bg-white/12 px-4 py-1.5 text-xs font-semibold text-amber-200 ring-1 ring-white/20 backdrop-blur-md">
-              <Sparkles size={14} className="text-amber-300" /> Groq Vision AI · Tìm kiếm ngữ nghĩa · Thư viện số 3 cấp
-            </p>
-            <h1 className="max-w-xl text-4xl font-extrabold leading-[1.18] tracking-tight xl:text-5xl">
-              Tri thức trong tầm tay,
-              <span className="mt-1 block bg-gradient-to-r from-amber-200 via-rose-100 to-white bg-clip-text text-transparent">
-                quản lý thư viện thông minh.
-              </span>
-            </h1>
-            <p className="mt-4 max-w-lg text-sm leading-relaxed text-rose-100/85">
-              Nền tảng hợp nhất quản lý sách giấy truyền thống và thư viện học liệu số tích hợp Trí tuệ nhân tạo dành cho sinh viên, giảng viên và thủ thư.
-            </p>
-
-            <div className="mt-8 grid gap-3.5">
-              {FEATURES.map((ft) => (
-                <div
-                  key={ft.title}
-                  className="flex items-start gap-4 rounded-2xl border border-white/15 bg-white/10 p-4 backdrop-blur-md transition hover:bg-white/15"
-                >
-                  <span className="rounded-xl bg-white/15 p-2.5 text-amber-200 ring-1 ring-white/20">
-                    <ft.icon size={20} />
-                  </span>
-                  <div>
-                    <p className="text-sm font-bold text-white">{ft.title}</p>
-                    <p className="mt-0.5 text-xs leading-relaxed text-rose-100/80">{ft.text}</p>
-                  </div>
-                </div>
-              ))}
+            <div className="flex flex-wrap items-center justify-between gap-4 border-t border-white/15 pt-5 text-xs text-rose-200/80">
+              <span>© 2026 Thư viện Số AI · Đồ án Tốt nghiệp CNTT</span>
+              <span className="font-medium text-rose-100">Groq AI · Cloud MySQL · 24/7</span>
             </div>
           </div>
+        </aside>
 
-          <div className="flex flex-wrap items-center justify-between gap-4 border-t border-white/15 pt-5 text-xs text-rose-200/80">
-            <span>© 2026 Thư viện Số AI · Đồ án Tốt nghiệp CNTT</span>
-            <span className="font-medium text-rose-100">Groq AI · Cloud MySQL · 24/7</span>
-          </div>
-        </div>
-      </aside>
-
-      {/* Cột phải: Khung Đăng nhập nổi hiện đại */}
-      <main className="flex items-center justify-center px-6 py-12 lg:col-span-5 lg:px-10">
-        <div className="animate-fade-up w-full max-w-md overflow-hidden rounded-3xl border border-red-100 bg-white shadow-2xl shadow-red-950/10">
+        {/* Cột phải: Chỉ khung nhập thông tin đăng nhập màu trắng nổi trên nền đỏ đô */}
+        <main className="flex items-center justify-center px-6 py-12 lg:col-span-5 lg:px-10">
+          <div className="animate-fade-up w-full max-w-md overflow-hidden rounded-3xl border border-white/20 bg-white shadow-2xl shadow-black/35">
           <div className="h-2 w-full bg-gradient-to-r from-red-800 via-red-600 to-rose-500" />
           <div className="p-8 sm:p-10">
             <div className="mb-7 flex items-center gap-3">
@@ -189,6 +191,7 @@ export default function AuthPage() {
           </div>
         </div>
       </main>
+      </div>
     </div>
   );
 }

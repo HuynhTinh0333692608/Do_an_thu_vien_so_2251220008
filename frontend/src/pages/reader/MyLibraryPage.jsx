@@ -616,7 +616,30 @@ export default function MyLibraryPage({ onRead }) {
             </div>
             <div>
               <label className={labelCls}>Lý do / Môn học phục vụ</label>
-              <textarea rows={2} value={reqForm.reason} onChange={(e) => setReqForm({ ...reqForm, reason: e.target.value })} placeholder="Phục vụ đồ án / học phần…" className={inputCls} />
+              <textarea rows={2} value={reqForm.reason} onChange={(e) => setReqForm({ ...reqForm, reason: e.target.value })} placeholder="Phục vụ đồ án / học phần (hoặc bấm chọn nhanh bên dưới)…" className={inputCls} />
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {[
+                  "Phục vụ giảng dạy học phần chuyên ngành",
+                  "Bổ sung giáo trình chính khóa theo đề cương",
+                  "Tài liệu tham khảo Đồ án tốt nghiệp / NCKH",
+                  "Nhu cầu sinh viên mượn cao – kho hiện thiếu bản",
+                  "Cập nhật ấn bản mới nhất theo chương trình đào tạo",
+                  "Phục vụ ôn thi và thực hành chuyên môn",
+                ].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setReqForm({ ...reqForm, reason: preset })}
+                    className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                      reqForm.reason === preset
+                        ? "border-red-600 bg-red-700 text-white"
+                        : "border-slate-200 bg-slate-50 text-slate-600 hover:border-red-300 hover:bg-red-50 hover:text-red-800"
+                    }`}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
             </div>
             <button type="submit" className={`${btnPrimary} w-full`}>
               Gửi đề xuất
