@@ -28,25 +28,35 @@ class ChatIn(BaseModel):
 
 @router.post("/digital/{book_id}/chat")
 def chat_pdf(book_id: int, data: ChatIn, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    from .digital import _has_full_access
+
     ensure_active(user)
     b = db.get(Book, book_id)
-    if not b or (not b.is_visible and user.role == "reader"):
+    is_owner = bool(b and b.submitted_by_id and b.submitted_by_id == user.id)
+    if not b or (not b.is_visible and user.role == "reader" and not is_owner):
         raise HTTPException(404, "Không tìm thấy tài liệu.")
     path = ensure_local_doc(b)
     ext = (b.file_path or "").lower().rsplit(".", 1)[-1] if b.file_path else ""
     cfg = get_settings(db)
-    limit_pages = cfg["restrictedPreviewPages"] if (b.access_level == "restricted" and user.role == "reader") else None
-    return doc_ai.chat_with_document(path, ext, b.title, b.summary, b.content_text, data.question.strip(), max_pages=limit_pages)
+    full = _has_full_access(db, b, user)
+    limit_pages = None if full else cfg["restrictedPreviewPages"]
+    safe_text = b.content_text if full else (b.content_text or "")[:18000]
+    return doc_ai.chat_with_document(path, ext, b.title, b.summary, safe_text, data.question.strip(), max_pages=limit_pages)
 
 
 @router.get("/digital/{book_id}/summary")
 def quick_summary(book_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    from .digital import _has_full_access
+
     b = db.get(Book, book_id)
-    if not b or (not b.is_visible and user.role == "reader"):
+    is_owner = bool(b and b.submitted_by_id and b.submitted_by_id == user.id)
+    if not b or (not b.is_visible and user.role == "reader" and not is_owner):
         raise HTTPException(404, "Không tìm thấy tài liệu.")
     path = ensure_local_doc(b)
     ext = (b.file_path or "").lower().rsplit(".", 1)[-1] if b.file_path else ""
-    return doc_ai.quick_summary(path, ext, b.title, b.summary, b.content_text)
+    full = _has_full_access(db, b, user)
+    safe_text = b.content_text if full else (b.content_text or "")[:18000]
+    return doc_ai.quick_summary(path if full else None, ext, b.title, b.summary, safe_text)
 
 
 # ---------------------------------------------------------------- Thông báo (In-app Bell)
