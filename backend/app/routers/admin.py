@@ -247,14 +247,14 @@ def build_users_template_xlsx() -> bytes:
 
     guide = wb.create_sheet(title="HuongDan")
     guide.append(["Cột", "Bắt buộc", "Giá trị hợp lệ / Ghi chú"])
-    guide.append(["MaSo", "Có", "Mã sinh viên (2251220008), Mã giảng viên (GV001) hoặc Mã nhân viên (TT001). Dùng để đăng nhập."])
+    guide.append(["MaSo", "Có", "Mã sinh viên (2251220008), Mã giảng viên (GV001) hoặc Mã nhân viên (TT01). Dùng để đăng nhập."])
     guide.append(["HoVaTen", "Có", "Họ và tên đầy đủ của người dùng."])
     guide.append(["Email", "Không", "Để trống hệ thống tự tạo <maso>@dau.edu.vn."])
     guide.append(["VaiTro", "Không", "reader (Độc giả - mặc định) | librarian (Thủ thư) | admin (Quản trị viên)."])
     guide.append(["LoaiTaiKhoan", "Không", "student (Sinh viên) | lecturer (Giảng viên) | staff (Nhân sự/Thủ thư)."])
     guide.append(["Lop", "Không", "Lớp hành chính của sinh viên (VD: 22CT1, 22CT2)."])
     guide.append(["BoMon", "Không", "Môn giảng dạy của giảng viên hoặc phòng ban của thủ thư."])
-    guide.append(["MatKhau", "Không", "Để trống tự dùng mặc định: dau@123 (SV), GV@123 (GV), ThuThu@123 (Thủ thư)."])
+    guide.append(["MatKhau", "Không", "Để trống tự dùng mặc định: dau@123 (SV), GV@123 (GV), tt@123 (Thủ thư)."])
     guide.append(["BatDoiMatKhauLanDau", "Không", "1 = Bắt đổi mật khẩu khi đăng nhập lần đầu; 0 = Không bắt buộc."])
     for col_idx, w in enumerate([22, 12, 72], 1):
         guide.column_dimensions[openpyxl.utils.get_column_letter(col_idx)].width = w
@@ -356,7 +356,7 @@ async def import_users_excel(
         subject = _pick(row, "bomon", "monday", "subject", "donvi", "khoa")
         pw = _pick(row, "matkhau", "password", "pass")
         if not pw:
-            pw = "GV@123" if utype == "lecturer" else ("ThuThu@123" if role != "reader" else "dau@123")
+            pw = "GV@123" if utype == "lecturer" else ("tt@123" if role != "reader" else "dau@123")
         raw_must = _fold_hdr(_pick(row, "batdoimatkhaulanau", "batdoimatkhaulandau", "mustchangepassword", "doimatkhau"))
         must_change = raw_must in ("1", "true", "yes", "co", "x") if raw_must else (role == "reader")
 

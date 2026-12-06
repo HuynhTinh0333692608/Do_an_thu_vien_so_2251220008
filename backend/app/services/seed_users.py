@@ -1,5 +1,5 @@
 """Khởi tạo danh sách tài khoản nội bộ nhà trường:
-- 1 tài khoản Thủ thư riêng (TT001 / ThuThu@DAU2026)
+- 1 tài khoản Thủ thư riêng (TT01 / tt@123)
 - 100 Sinh viên (2251220001..2251220100, lớp 22CT1..22CT5, mật khẩu mặc định dau@123, bắt buộc đổi lần đầu)
 - 20 Giảng viên (GV001..GV020, môn giảng dạy, mật khẩu mặc định GV@123, bắt buộc đổi lần đầu)
 """
@@ -9,10 +9,10 @@ from sqlalchemy.orm import Session
 from ..models import User
 from ..security import hash_password
 
-LIBRARIAN_CODE = "TT001"
+LIBRARIAN_CODE = "TT01"
 LIBRARIAN_EMAIL = "thuthu@dau.edu.vn"
 LIBRARIAN_NAME = "Thủ thư Thư viện DAU"
-LIBRARIAN_PASSWORD = "ThuThu@DAU2026"
+LIBRARIAN_PASSWORD = "tt@123"
 
 STUDENT_DEFAULT_PW = "dau@123"
 LECTURER_DEFAULT_PW = "GV@123"
