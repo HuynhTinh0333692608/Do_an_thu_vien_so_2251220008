@@ -322,10 +322,29 @@ def clearance_pdf(user_id: int, db: Session = Depends(get_db), staff: User = Dep
 NO_SHOW_MINUTES = 5
 
 
+def _sync_space_status(db: Session, res: SpaceResource | None) -> int:
+    """Đồng bộ trạng thái tài nguyên theo tổng số chỗ đang được sử dụng/đặt trước. Trả về số chỗ còn trống."""
+    if not res:
+        return 0
+    if res.status == "MAINTENANCE":
+        return 0
+    live = db.scalars(
+        select(SpaceBooking).where(SpaceBooking.resource_id == res.id, SpaceBooking.status.in_(("ACTIVE", "BOOKED")))
+    ).all()
+    used = sum(max(1, b.seats or 1) for b in live)
+    avail = max(0, (res.capacity or 1) - used)
+    if avail == 0:
+        res.status = "IN_USE" if any(b.status == "ACTIVE" for b in live) else "RESERVED"
+    else:
+        res.status = "AVAILABLE"
+    return avail
+
+
 def release_expired_space_bookings(db: Session) -> int:
     """Tự động hủy lượt đặt trước quá 5 phút không Check-in và giải phóng lượt sử dụng đã hết giờ."""
     now = utcnow()
     released = 0
+    touched_resources: set[int] = set()
     # 1. Quá 5 phút từ thời gian đặt (scheduled_at) mà chưa đến Check-in → Hủy & trả vị trí trống
     pending = db.scalars(select(SpaceBooking).where(SpaceBooking.status == "BOOKED")).all()
     for b in pending:
@@ -334,12 +353,12 @@ def release_expired_space_bookings(db: Session) -> int:
             b.status = "NO_SHOW"
             b.checked_out_at = now
             if b.resource:
-                b.resource.status = "AVAILABLE"
+                touched_resources.add(b.resource_id)
                 push_notification(
                     db,
                     b.user_id,
                     f"Hủy đặt chỗ {b.resource.code} do quá 5 phút",
-                    f"Lượt đặt {b.resource.name} ({b.resource.code}) đã tự động hủy vì quá {NO_SHOW_MINUTES} phút không đến nhận chỗ. Vị trí đã được mở trống trở lại.",
+                    f"Lượt đặt {b.seats or 1} chỗ tại {b.resource.name} ({b.resource.code}) đã tự động hủy vì quá {NO_SHOW_MINUTES} phút không đến nhận chỗ. Chỗ trống đã được mở lại.",
                     "warning",
                 )
             released += 1
@@ -349,9 +368,12 @@ def release_expired_space_bookings(db: Session) -> int:
         b.status = "COMPLETED"
         b.checked_out_at = now
         if b.resource:
-            b.resource.status = "AVAILABLE"
+            touched_resources.add(b.resource_id)
         released += 1
     if released:
+        db.flush()
+        for rid in touched_resources:
+            _sync_space_status(db, db.get(SpaceResource, rid))
         db.commit()
     return released
 
@@ -382,6 +404,7 @@ class SpaceCreateIn(BaseModel):
 class SpaceBookIn(BaseModel):
     userId: int | None = None
     minutes: int = Field(default=90, ge=15, le=240)
+    seats: int = Field(default=1, ge=1, le=50)
     scheduledAt: str | None = None  # ISO UTC từ datetime-local; nếu có -> BOOKED (tự hủy sau 5 phút nếu không Check-in)
     note: str = Field(default="", max_length=200)
 
@@ -428,13 +451,9 @@ def list_spaces(db: Session = Depends(get_db), user: User = Depends(get_current_
         .where(SpaceBooking.status.in_(("ACTIVE", "BOOKED")))
         .order_by(SpaceBooking.scheduled_at.asc(), SpaceBooking.id.asc())
     ).all()
-    active_by_res: dict[int, SpaceBooking] = {}
-    booked_by_res: dict[int, SpaceBooking] = {}
+    bookings_by_res: dict[int, list[SpaceBooking]] = {}
     for bk in live_bookings:
-        if bk.status == "ACTIVE" and bk.resource_id not in active_by_res:
-            active_by_res[bk.resource_id] = bk
-        elif bk.status == "BOOKED" and bk.resource_id not in booked_by_res:
-            booked_by_res[bk.resource_id] = bk
+        bookings_by_res.setdefault(bk.resource_id, []).append(bk)
 
     def _bk_dict(b: SpaceBooking | None):
         if not b:
@@ -443,6 +462,7 @@ def list_spaces(db: Session = Depends(get_db), user: User = Depends(get_current_
         return {
             "id": b.id,
             "status": b.status,
+            "seats": max(1, b.seats or 1),
             "userId": b.user_id,
             "userName": b.user.full_name,
             "userCode": b.user.code,
@@ -455,15 +475,21 @@ def list_spaces(db: Session = Depends(get_db), user: User = Depends(get_current_
 
     out = []
     for r in resources:
-        active_b = active_by_res.get(r.id)
-        booked_b = booked_by_res.get(r.id)
-        primary = active_b or booked_b
-        if active_b:
-            st = "IN_USE"
-        elif booked_b:
-            st = "BOOKED"
+        bks = bookings_by_res.get(r.id, [])
+        used_seats = sum(max(1, b.seats or 1) for b in bks)
+        avail_seats = max(0, (r.capacity or 1) - used_seats)
+        my_b = next((b for b in bks if b.user_id == user.id), None)
+        active_b = next((b for b in bks if b.status == "ACTIVE"), None)
+        booked_b = next((b for b in bks if b.status == "BOOKED"), None)
+        primary = my_b or active_b or booked_b
+        if r.status == "MAINTENANCE":
+            st = "MAINTENANCE"
+        elif avail_seats == 0:
+            st = "IN_USE" if active_b else "BOOKED"
+        elif used_seats > 0:
+            st = "PARTIAL"
         else:
-            st = "MAINTENANCE" if r.status == "MAINTENANCE" else "AVAILABLE"
+            st = "AVAILABLE"
         out.append(
             {
                 "id": r.id,
@@ -472,8 +498,12 @@ def list_spaces(db: Session = Depends(get_db), user: User = Depends(get_current_
                 "kind": r.kind,
                 "location": r.location,
                 "capacity": r.capacity,
+                "usedSeats": used_seats,
+                "availableSeats": avail_seats,
                 "status": st,
                 "booking": _bk_dict(primary),
+                "myBooking": _bk_dict(my_b),
+                "bookings": [_bk_dict(b) for b in bks],
                 "upcomingBooking": _bk_dict(booked_b) if (active_b and booked_b) else None,
             }
         )
@@ -483,6 +513,7 @@ def list_spaces(db: Session = Depends(get_db), user: User = Depends(get_current_
 class SpaceQrCheckinIn(BaseModel):
     spaceCode: str = Field(min_length=2, max_length=30)
     minutes: int = Field(default=90, ge=15, le=240)
+    seats: int = Field(default=1, ge=1, le=50)
 
 
 @router.get("/spaces/{space_code}/qr")
@@ -534,6 +565,10 @@ def qr_checkin_space(data: SpaceQrCheckinIn, db: Session = Depends(get_db), user
         .order_by(SpaceBooking.scheduled_at.asc(), SpaceBooking.id.asc())
     ).all()
 
+    used_seats = sum(max(1, b.seats or 1) for b in live)
+    avail_seats = max(0, (res.capacity or 1) - used_seats)
+    req_seats = max(1, data.seats) if (res.capacity or 1) > 1 else 1
+
     # 1. Chính người dùng đang ACTIVE tại vị trí này
     my_active = next((b for b in live if b.status == "ACTIVE" and b.user_id == user.id), None)
     if my_active:
@@ -542,37 +577,84 @@ def qr_checkin_space(data: SpaceQrCheckinIn, db: Session = Depends(get_db), user
             "status": "ACTIVE",
             "spaceCode": res.code,
             "spaceName": res.name,
+            "seats": max(1, my_active.seats or 1),
+            "availableSeats": avail_seats,
             "dueAt": ms(my_active.due_at),
             "mustReturnEarly": False,
-            "message": f"Bạn đã Check-in tại {res.name} ({res.code}) trước đó. Thời gian sử dụng đến {_fmt_vn_hm(my_active.due_at)}.",
+            "message": f"Bạn đã Check-in {my_active.seats or 1} chỗ tại {res.name} ({res.code}) trước đó. Thời gian sử dụng đến {_fmt_vn_hm(my_active.due_at)}.",
         }
 
     # 2. Chính người dùng có lịch đặt trước (BOOKED) tại vị trí này -> kích hoạt nhận chỗ
     my_booked = next((b for b in live if b.status == "BOOKED" and b.user_id == user.id), None)
     if my_booked:
-        other_active = next((b for b in live if b.status == "ACTIVE" and b.user_id != user.id), None)
-        if other_active:
-            raise HTTPException(
-                400,
-                f"{res.name} ({res.code}) đang có người sử dụng tạm đến {_fmt_vn_hm(other_active.due_at)}. Vui lòng đợi vài phút.",
-            )
+        if (res.capacity or 1) == 1:
+            other_active = next((b for b in live if b.status == "ACTIVE" and b.user_id != user.id), None)
+            if other_active:
+                raise HTTPException(
+                    400,
+                    f"{res.name} ({res.code}) đang có người sử dụng tạm đến {_fmt_vn_hm(other_active.due_at)}. Vui lòng đợi vài phút.",
+                )
         duration = max(15, int((my_booked.due_at - (my_booked.scheduled_at or now)).total_seconds() // 60)) if my_booked.due_at else 90
         my_booked.status = "ACTIVE"
         my_booked.checked_in_at = now
         my_booked.due_at = now + timedelta(minutes=duration)
-        res.status = "IN_USE"
+        new_avail = _sync_space_status(db, res)
         db.commit()
+        extra = f" (còn trống {new_avail}/{res.capacity} chỗ)" if (res.capacity or 1) > 1 else ""
         return {
             "id": my_booked.id,
             "status": "ACTIVE",
             "spaceCode": res.code,
             "spaceName": res.name,
+            "seats": max(1, my_booked.seats or 1),
+            "availableSeats": new_avail,
             "dueAt": ms(my_booked.due_at),
             "mustReturnEarly": False,
-            "message": f"Check-in QR thành công cho lịch đặt trước tại {res.name} ({res.code}). Hạn sử dụng đến {_fmt_vn_hm(my_booked.due_at)}.",
+            "message": f"Check-in QR thành công {my_booked.seats or 1} chỗ cho lịch đặt trước tại {res.name} ({res.code}){extra}. Hạn sử dụng đến {_fmt_vn_hm(my_booked.due_at)}.",
         }
 
-    # 3. Người khác đang sử dụng (ACTIVE) tại vị trí này
+    # 3. Với khu vực nhiều vị trí (capacity > 1): kiểm tra số chỗ còn trống, cho phép nhiều người cùng check-in!
+    if (res.capacity or 1) > 1:
+        if avail_seats <= 0:
+            raise HTTPException(
+                400,
+                f"{res.name} ({res.code}) hiện đã kín chỗ ({used_seats}/{res.capacity} chỗ). Vui lòng chọn khu vực khác hoặc quay lại sau.",
+            )
+        if req_seats > avail_seats:
+            raise HTTPException(
+                400,
+                f"{res.name} ({res.code}) hiện chỉ còn trống {avail_seats}/{res.capacity} chỗ. Vui lòng chọn số chỗ tối đa {avail_seats}.",
+            )
+        _check_space_quota(db, user, res)
+        minutes = data.minutes
+        due_at = now + timedelta(minutes=minutes)
+        b = SpaceBooking(
+            resource_id=res.id,
+            user_id=user.id,
+            scheduled_at=now,
+            checked_in_at=now,
+            due_at=due_at,
+            status="ACTIVE",
+            seats=req_seats,
+            note=f"Check-in QR tại chỗ ({req_seats} chỗ)",
+        )
+        db.add(b)
+        db.flush()
+        new_avail = _sync_space_status(db, res)
+        db.commit()
+        return {
+            "id": b.id,
+            "status": "ACTIVE",
+            "spaceCode": res.code,
+            "spaceName": res.name,
+            "seats": req_seats,
+            "availableSeats": new_avail,
+            "dueAt": ms(due_at),
+            "mustReturnEarly": False,
+            "message": f"Check-in QR thành công {req_seats} chỗ tại {res.name} ({res.code}) — còn trống {new_avail}/{res.capacity} chỗ cho bạn đọc khác (hạn đến {_fmt_vn_hm(due_at)}).",
+        }
+
+    # 4. Với vị trí đơn (capacity == 1): kiểm tra người khác đang sử dụng / lịch đặt trước
     other_active = next((b for b in live if b.status == "ACTIVE" and b.user_id != user.id), None)
     if other_active:
         hm = _fmt_vn_hm(other_active.due_at)
@@ -589,7 +671,7 @@ def qr_checkin_space(data: SpaceQrCheckinIn, db: Session = Depends(get_db), user
     must_return_early = False
     msg_extra = ""
 
-    # 4. Kiểm tra lịch đặt trước (BOOKED) của người khác trên vị trí này
+    # Kiểm tra lịch đặt trước (BOOKED) của người khác trên vị trí này
     other_booked = next((b for b in live if b.status == "BOOKED" and b.user_id != user.id and b.scheduled_at), None)
     if other_booked and other_booked.scheduled_at:
         gap_min = (other_booked.scheduled_at - now).total_seconds() / 60.0
@@ -614,6 +696,7 @@ def qr_checkin_space(data: SpaceQrCheckinIn, db: Session = Depends(get_db), user
         checked_in_at=now,
         due_at=due_at,
         status="ACTIVE",
+        seats=1,
         note=f"Check-in QR tại chỗ{(' (hoàn trả trước ' + _fmt_vn_hm(due_at) + ')') if must_return_early else ''}",
     )
     res.status = "IN_USE"
@@ -624,6 +707,8 @@ def qr_checkin_space(data: SpaceQrCheckinIn, db: Session = Depends(get_db), user
         "status": "ACTIVE",
         "spaceCode": res.code,
         "spaceName": res.name,
+        "seats": 1,
+        "availableSeats": 0,
         "dueAt": ms(due_at),
         "mustReturnEarly": must_return_early,
         "message": f"Check-in QR thành công tại {res.name} ({res.code}) — sử dụng đến {_fmt_vn_hm(due_at)}.{msg_extra}",
@@ -655,8 +740,23 @@ def book_space(resource_id: int, data: SpaceBookIn, db: Session = Depends(get_db
         if not target_user:
             raise HTTPException(404, "Không tìm thấy độc giả.")
     ensure_active(target_user)
-    if db.scalar(select(SpaceBooking.id).where(SpaceBooking.resource_id == res.id, SpaceBooking.status.in_(("ACTIVE", "BOOKED"))).limit(1)):
+    live = db.scalars(
+        select(SpaceBooking).where(SpaceBooking.resource_id == res.id, SpaceBooking.status.in_(("ACTIVE", "BOOKED")))
+    ).all()
+    used_seats = sum(max(1, x.seats or 1) for x in live)
+    avail_seats = max(0, (res.capacity or 1) - used_seats)
+    req_seats = max(1, data.seats) if (res.capacity or 1) > 1 else 1
+
+    if (res.capacity or 1) > 1:
+        if any(x.user_id == target_user.id for x in live):
+            raise HTTPException(400, f"Bạn đã có lượt đặt/sử dụng tại {res.name} rồi.")
+        if avail_seats <= 0:
+            raise HTTPException(400, f"{res.name} hiện đã kín chỗ ({used_seats}/{res.capacity} chỗ).")
+        if req_seats > avail_seats:
+            raise HTTPException(400, f"{res.name} hiện chỉ còn trống {avail_seats}/{res.capacity} chỗ. Vui lòng chọn ≤ {avail_seats} chỗ.")
+    elif live:
         raise HTTPException(400, f"{res.name} hiện đang có người đặt hoặc sử dụng.")
+
     # Kiểm tra hạn mức đặt chỗ (Giảng viên không giới hạn; Sinh viên tối đa 1 chỗ/loại, tối đa 2 chỗ tổng)
     _check_space_quota(db, target_user, res)
     minutes = min(data.minutes, 90) if (res.kind == "PC" and target_user.user_type != "lecturer") else data.minutes
@@ -680,15 +780,20 @@ def book_space(resource_id: int, data: SpaceBookIn, db: Session = Depends(get_db
             checked_in_at=None,
             due_at=sched + timedelta(minutes=minutes),
             status="BOOKED",
+            seats=req_seats,
             note=data.note.strip(),
         )
-        res.status = "RESERVED"
         db.add(b)
+        db.flush()
+        new_avail = _sync_space_status(db, res)
         db.commit()
+        extra = f" · còn trống {new_avail}/{res.capacity} chỗ" if (res.capacity or 1) > 1 else ""
         return {
             "id": b.id,
             "status": "BOOKED",
-            "message": f"Đã đặt lịch {res.name} ({res.code}) ({minutes} phút). Vui lòng bấm Check-in trong vòng {NO_SHOW_MINUTES} phút kể từ giờ đặt, nếu không hệ thống sẽ tự hủy và mở trống vị trí.",
+            "seats": req_seats,
+            "availableSeats": new_avail,
+            "message": f"Đã đặt lịch {req_seats} chỗ tại {res.name} ({res.code}) ({minutes} phút{extra}). Vui lòng bấm Check-in trong vòng {NO_SHOW_MINUTES} phút kể từ giờ đặt.",
         }
 
     b = SpaceBooking(
@@ -698,12 +803,21 @@ def book_space(resource_id: int, data: SpaceBookIn, db: Session = Depends(get_db
         checked_in_at=now,
         due_at=now + timedelta(minutes=minutes),
         status="ACTIVE",
+        seats=req_seats,
         note=data.note.strip(),
     )
-    res.status = "IN_USE"
     db.add(b)
+    db.flush()
+    new_avail = _sync_space_status(db, res)
     db.commit()
-    return {"id": b.id, "status": "ACTIVE", "message": f"Đã nhận {res.name} ({res.code}) cho {target_user.full_name} ({minutes} phút)."}
+    extra = f" · còn trống {new_avail}/{res.capacity} chỗ" if (res.capacity or 1) > 1 else ""
+    return {
+        "id": b.id,
+        "status": "ACTIVE",
+        "seats": req_seats,
+        "availableSeats": new_avail,
+        "message": f"Đã nhận {req_seats} chỗ tại {res.name} ({res.code}) cho {target_user.full_name} ({minutes} phút{extra}).",
+    }
 
 
 @router.post("/spaces/bookings/{booking_id}/checkin")
@@ -719,9 +833,10 @@ def checkin_space(booking_id: int, db: Session = Depends(get_db), user: User = D
     b.status = "ACTIVE"
     b.checked_in_at = now
     b.due_at = now + timedelta(minutes=duration)
-    b.resource.status = "IN_USE"
+    new_avail = _sync_space_status(db, b.resource)
     db.commit()
-    return {"message": f"Đã Check-in nhận {b.resource.name} ({b.resource.code}). Chúc bạn học tập hiệu quả!"}
+    extra = f" (còn trống {new_avail}/{b.resource.capacity} chỗ)" if (b.resource.capacity or 1) > 1 else ""
+    return {"message": f"Đã Check-in nhận {b.seats or 1} chỗ tại {b.resource.name} ({b.resource.code}){extra}. Chúc bạn học tập hiệu quả!"}
 
 
 @router.post("/spaces/bookings/{booking_id}/checkout")
@@ -733,6 +848,8 @@ def checkout_space(booking_id: int, db: Session = Depends(get_db), user: User = 
         raise HTTPException(403, "Bạn không thể hủy/trả chỗ của người khác.")
     b.status = "COMPLETED"
     b.checked_out_at = utcnow()
-    b.resource.status = "AVAILABLE"
+    db.flush()
+    new_avail = _sync_space_status(db, b.resource)
     db.commit()
-    return {"message": f"Đã trả/hủy {b.resource.name} ({b.resource.code}). Vị trí đã trống trở lại."}
+    extra = f" (hiện còn trống {new_avail}/{b.resource.capacity} chỗ)" if (b.resource.capacity or 1) > 1 else ""
+    return {"message": f"Đã trả/hủy {b.seats or 1} chỗ tại {b.resource.name} ({b.resource.code}){extra}."}

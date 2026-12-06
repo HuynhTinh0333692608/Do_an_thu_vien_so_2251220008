@@ -321,6 +321,7 @@ class SpaceBooking(Base):
     due_at: Mapped[datetime] = mapped_column(DateTime)
     checked_out_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="ACTIVE", index=True)  # BOOKED | ACTIVE | COMPLETED | NO_SHOW
+    seats: Mapped[int] = mapped_column(Integer, default=1)
     note: Mapped[str] = mapped_column(String(200), default="")
 
     resource: Mapped["SpaceResource"] = relationship()

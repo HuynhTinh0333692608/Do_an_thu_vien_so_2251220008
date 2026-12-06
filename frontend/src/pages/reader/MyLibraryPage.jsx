@@ -44,6 +44,8 @@ export default function MyLibraryPage({ onRead }) {
   const [sendingPenaltyVerify, setSendingPenaltyVerify] = useState(false);
   const [mySubs, setMySubs] = useState({ approvedUploadsCount: 0, restrictedReadCredits: 0, nextRewardRemaining: 3, items: [] });
   const [myUnlocks, setMyUnlocks] = useState({ approvedBookIds: [], pendingBookIds: [] });
+  const [seatPicks, setSeatPicks] = useState({});
+  const [qrSeats, setQrSeats] = useState(1);
   const [rewardQuery, setRewardQuery] = useState("");
   const [pickingId, setPickingId] = useState(null);
   const [subForm, setSubForm] = useState({
@@ -109,19 +111,25 @@ export default function MyLibraryPage({ onRead }) {
     return s.toUpperCase();
   };
 
-  const doQrCheckin = async (codeOverride) => {
+  const doQrCheckin = async (codeOverride, seatsOverride) => {
     const raw = codeOverride !== undefined ? codeOverride : qrInput;
     const code = extractSpaceCode(raw);
     if (!code) {
       setQrCamOpen(true);
       return;
     }
+    const chosenSeats = Math.max(1, Number(seatsOverride ?? qrSeats) || 1);
     setQrMsg(null);
     try {
-      const res = await api.post("/operations/spaces/qr-checkin", { spaceCode: code, minutes: spaceMinutes });
+      const res = await api.post("/operations/spaces/qr-checkin", {
+        spaceCode: code,
+        minutes: spaceMinutes,
+        seats: chosenSeats,
+      });
       setQrMsg({ ok: true, warn: res.mustReturnEarly, text: res.message });
       notify(res.message, res.mustReturnEarly ? "warning" : "success");
       setQrInput("");
+      setQrSeats(1);
       await actions.refresh();
     } catch (err) {
       setQrMsg({ ok: false, text: err.message });
@@ -479,13 +487,34 @@ export default function MyLibraryPage({ onRead }) {
                   </p>
                 </div>
               </div>
-              <div className="flex w-full flex-wrap gap-2 sm:w-auto">
+              <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
                 <input
                   value={qrInput}
                   onChange={(e) => setQrInput(e.target.value)}
-                  placeholder="Nhập mã bàn (VD: PC-01)"
-                  className={`${inputCls} !w-44 font-mono uppercase`}
+                  placeholder="Nhập mã (VD: PC-01, ROOM-02)"
+                  className={`${inputCls} !w-48 font-mono uppercase`}
                 />
+                {(() => {
+                  const matched = spaces.find((x) => x.code.toUpperCase() === qrInput.trim().toUpperCase());
+                  if (matched && (matched.capacity || 1) > 1 && (matched.availableSeats ?? matched.capacity) > 0) {
+                    const maxS = matched.availableSeats ?? matched.capacity;
+                    return (
+                      <select
+                        value={Math.min(qrSeats, maxS)}
+                        onChange={(e) => setQrSeats(Number(e.target.value))}
+                        className={`${inputCls} !w-28 !text-xs font-bold`}
+                        title="Chọn số chỗ cần Check-in"
+                      >
+                        {Array.from({ length: maxS }, (_, i) => i + 1).map((n) => (
+                          <option key={n} value={n}>
+                            {n} chỗ
+                          </option>
+                        ))}
+                      </select>
+                    );
+                  }
+                  return null;
+                })()}
                 <button type="button" onClick={() => setQrCamOpen(true)} className={btnPrimary}>
                   <Camera size={15} /> Quét QR bằng Camera
                 </button>
@@ -505,44 +534,77 @@ export default function MyLibraryPage({ onRead }) {
 
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {spaces.map((s) => {
-              const mine = s.booking?.userId === currentUser.id;
-              const isBooked = s.booking?.status === "BOOKED";
-              const left = s.booking ? (isBooked ? (s.booking.noShowDeadline || 0) - now : s.booking.dueAt - now) : 0;
+              const myBk = s.myBooking || (s.booking?.userId === currentUser.id ? s.booking : null);
+              const mine = !!myBk;
+              const isMulti = (s.capacity || 1) > 1;
+              const avail = s.availableSeats ?? (s.booking ? 0 : s.capacity || 1);
+              const used = s.usedSeats ?? Math.max(0, (s.capacity || 1) - avail);
+              const isBooked = (myBk || s.booking)?.status === "BOOKED";
+              const left = myBk ? (myBk.status === "BOOKED" ? (myBk.noShowDeadline || 0) - now : myBk.dueAt - now) : 0;
+              const chosenSeats = Math.min(Math.max(1, seatPicks[s.id] || 1), Math.max(1, avail));
+              const isFull = avail <= 0;
+
+              let pillCls = "bg-emerald-50 text-emerald-700 ring-emerald-200";
+              let pillText = "Còn trống";
+              if (mine) {
+                pillCls = myBk.status === "BOOKED" ? "bg-amber-50 text-amber-700 ring-amber-200" : "bg-red-50 text-red-700 ring-red-200";
+                pillText = isMulti
+                  ? `${myBk.status === "BOOKED" ? "Đã đặt" : "Bạn dùng"} ${myBk.seats || 1} chỗ`
+                  : myBk.status === "BOOKED"
+                    ? "Đã đặt trước"
+                    : "Bạn đang dùng";
+              } else if (isMulti && used > 0 && avail > 0) {
+                pillCls = "bg-sky-50 text-sky-700 ring-sky-200";
+                pillText = `Còn ${avail}/${s.capacity} chỗ`;
+              } else if (isFull) {
+                pillCls = isBooked ? "bg-amber-50 text-amber-700 ring-amber-200" : "bg-rose-50 text-rose-700 ring-rose-200";
+                pillText = isMulti ? `Kín chỗ (${used}/${s.capacity})` : isBooked ? "Đã có người đặt" : "Đang sử dụng";
+              }
+
               return (
                 <div key={s.id} className={`rounded-2xl border p-4 shadow-sm transition ${mine ? "border-red-300 bg-red-50/40" : "border-slate-200 bg-white hover:border-red-200"}`}>
-                  <div className="mb-2 flex items-center justify-between">
+                  <div className="mb-2 flex items-center justify-between gap-2">
                     <span className="font-mono text-xs font-extrabold text-red-700">{s.code}</span>
-                    <Pill
-                      className={
-                        isBooked
-                          ? "bg-amber-50 text-amber-700 ring-amber-200"
-                          : s.booking
-                            ? "bg-rose-50 text-rose-700 ring-rose-200"
-                            : "bg-emerald-50 text-emerald-700 ring-emerald-200"
-                      }
-                    >
-                      {mine ? (isBooked ? "Đã đặt trước" : "Bạn đang dùng") : isBooked ? "Đã có người đặt" : s.booking ? "Đang sử dụng" : "Còn trống"}
-                    </Pill>
+                    <Pill className={pillCls}>{pillText}</Pill>
                   </div>
                   <p className="font-bold text-slate-900">{s.name}</p>
                   <p className="text-xs text-slate-500">
                     {s.location} · {s.capacity} chỗ
                   </p>
+
+                  {isMulti && (
+                    <div className="mt-2 rounded-xl bg-slate-50 px-2.5 py-2 text-[11px]">
+                      <div className="flex items-center justify-between font-semibold text-slate-700">
+                        <span>Đã dùng: {used}/{s.capacity}</span>
+                        <span className={avail > 0 ? "text-emerald-700" : "text-rose-600"}>
+                          Còn trống: {avail} chỗ
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                        <div
+                          className={`h-full rounded-full transition-all ${avail === 0 ? "bg-rose-500" : used > 0 ? "bg-sky-600" : "bg-emerald-500"}`}
+                          style={{ width: `${Math.min(100, Math.round((used / (s.capacity || 1)) * 100))}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
                   {mine ? (
                     <div className="mt-3 space-y-2">
-                      {isBooked ? (
+                      {myBk.status === "BOOKED" ? (
                         <>
                           <p className="text-xs text-slate-600">
-                            Giờ đặt: <b>{formatDateTime(s.booking.scheduledAt)}</b>
+                            Giờ đặt: <b>{formatDateTime(myBk.scheduledAt)}</b>
+                            {isMulti ? ` (${myBk.seats || 1} chỗ)` : ""}
                           </p>
                           <p className={`font-mono text-xs font-extrabold ${left <= 0 ? "text-rose-600" : "text-red-700"}`}>
                             {left > 0 ? `Hạn Check-in (5p): ${formatCountdown(left)}` : "Đã quá 5 phút — bấm Làm mới"}
                           </p>
                           <div className="flex gap-2">
-                            <button onClick={() => run(actions.checkinSpace(s.booking.id))} className={`${btnPrimary} flex-1 !py-1.5 !text-xs`}>
+                            <button onClick={() => run(actions.checkinSpace(myBk.id))} className={`${btnPrimary} flex-1 !py-1.5 !text-xs`}>
                               Check-in
                             </button>
-                            <button onClick={() => run(actions.checkoutSpace(s.booking.id))} className={`${btnSecondary} flex-1 !py-1.5 !text-xs`}>
+                            <button onClick={() => run(actions.checkoutSpace(myBk.id))} className={`${btnSecondary} flex-1 !py-1.5 !text-xs`}>
                               Hủy đặt
                             </button>
                           </div>
@@ -550,21 +612,38 @@ export default function MyLibraryPage({ onRead }) {
                       ) : (
                         <>
                           <p className="font-mono text-sm font-extrabold text-red-700">Còn lại: {formatCountdown(left)}</p>
-                          <button onClick={() => run(actions.checkoutSpace(s.booking.id))} className={`${btnSecondary} w-full !py-1.5 !text-xs`}>
-                            Trả chỗ
+                          <button onClick={() => run(actions.checkoutSpace(myBk.id))} className={`${btnSecondary} w-full !py-1.5 !text-xs`}>
+                            {isMulti ? `Trả ${myBk.seats || 1} chỗ` : "Trả chỗ"}
                           </button>
                         </>
                       )}
                     </div>
                   ) : (
                     <div className="mt-3 space-y-2">
+                      {isMulti && avail > 0 && !selectedHoliday && (
+                        <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs">
+                          <span className="font-semibold text-slate-600">Số chỗ muốn lấy:</span>
+                          <select
+                            value={chosenSeats}
+                            onChange={(e) => setSeatPicks((p) => ({ ...p, [s.id]: Number(e.target.value) }))}
+                            className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-bold text-slate-900 outline-none focus:border-red-500"
+                          >
+                            {Array.from({ length: avail }, (_, i) => i + 1).map((n) => (
+                              <option key={n} value={n}>
+                                {n} / {avail} chỗ trống
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
                       <button
-                        disabled={!!s.booking || !!selectedHoliday}
+                        disabled={isFull || !!selectedHoliday}
                         onClick={() =>
                           run(
                             actions.bookSpace(s.id, {
                               minutes: s.kind === "PC" ? Math.min(spaceMinutes, 90) : spaceMinutes,
                               scheduledAt: slotIso(),
+                              seats: isMulti ? chosenSeats : 1,
                             }),
                           )
                         }
@@ -572,19 +651,21 @@ export default function MyLibraryPage({ onRead }) {
                       >
                         {selectedHoliday
                           ? "Thư viện đóng cửa (Nghỉ lễ)"
-                          : s.booking
-                            ? isBooked
-                              ? "Đã có người đặt"
-                              : "Đang sử dụng"
-                            : `Đặt lúc ${slot.hour}:${slot.minute} (${s.kind === "PC" ? Math.min(spaceMinutes, 90) : spaceMinutes}p)`}
+                          : isFull
+                            ? isMulti
+                              ? `Đã kín chỗ (${used}/${s.capacity})`
+                              : isBooked
+                                ? "Đã có người đặt"
+                                : "Đang sử dụng"
+                            : `Đặt lúc ${slot.hour}:${slot.minute}${isMulti ? ` (${chosenSeats} chỗ)` : ` (${s.kind === "PC" ? Math.min(spaceMinutes, 90) : spaceMinutes}p)`}`}
                       </button>
-                      {!selectedHoliday && (!s.booking || isBooked) && (
+                      {!selectedHoliday && (!isFull || (!isMulti && isBooked)) && (
                         <button
                           type="button"
-                          onClick={() => doQrCheckin(s.code)}
+                          onClick={() => doQrCheckin(s.code, isMulti ? chosenSeats : 1)}
                           className={`${btnSecondary} w-full !py-1.5 !text-xs`}
                         >
-                          <QrCode size={13} /> Check-in tại chỗ (QR {s.code})
+                          <QrCode size={13} /> Check-in tại chỗ{isMulti ? ` (${chosenSeats} chỗ)` : ` (QR ${s.code})`}
                         </button>
                       )}
                     </div>

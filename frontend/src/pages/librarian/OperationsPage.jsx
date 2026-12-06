@@ -893,6 +893,7 @@ function SpacesTab() {
   const { spaces, readers, actions, run } = useLibrary();
   const now = useNow(1000);
   const [readerId, setReaderId] = useState("");
+  const [seatPicks, setSeatPicks] = useState({});
   const [newSpace, setNewSpace] = useState({ code: "", name: "", kind: "PC", location: "", capacity: 1 });
   const [qrSpace, setQrSpace] = useState(null); // single space or "ALL"
 
@@ -933,9 +934,13 @@ function SpacesTab() {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {spaces.map((s) => {
           const km = KIND_META[s.kind] || KIND_META.PC;
-          const left = s.booking ? s.booking.dueAt - now : 0;
+          const isMulti = (s.capacity || 1) > 1;
+          const avail = s.availableSeats ?? (s.booking ? 0 : s.capacity || 1);
+          const used = s.usedSeats ?? Math.max(0, (s.capacity || 1) - avail);
+          const bks = s.bookings?.length ? s.bookings : s.booking ? [s.booking] : [];
+          const chosenSeats = Math.min(Math.max(1, seatPicks[s.id] || 1), Math.max(1, avail));
           return (
-            <div key={s.id} className={`rounded-2xl border p-4 shadow-sm ${s.booking ? "border-amber-200 bg-amber-50/40" : "border-slate-200 bg-white"}`}>
+            <div key={s.id} className={`rounded-2xl border p-4 shadow-sm ${used > 0 ? "border-amber-200 bg-amber-50/30" : "border-slate-200 bg-white"}`}>
               <div className="mb-2 flex items-center justify-between gap-2">
                 <Pill className={km.cls}>
                   <km.icon size={12} /> {s.code}
@@ -949,47 +954,87 @@ function SpacesTab() {
                   >
                     <QrCode size={14} />
                   </button>
-                  <Pill className={s.booking ? "bg-amber-100 text-amber-800 ring-amber-200" : "bg-emerald-50 text-emerald-700 ring-emerald-200"}>
-                    {s.booking ? (s.booking.status === "BOOKED" ? "Đã đặt" : "Đang dùng") : "Trống"}
+                  <Pill
+                    className={
+                      avail === 0
+                        ? "bg-rose-100 text-rose-800 ring-rose-200"
+                        : used > 0
+                          ? "bg-sky-50 text-sky-700 ring-sky-200"
+                          : "bg-emerald-50 text-emerald-700 ring-emerald-200"
+                    }
+                  >
+                    {isMulti ? (avail === 0 ? `Kín ${used}/${s.capacity}` : used > 0 ? `Còn ${avail}/${s.capacity}` : "Trống") : s.booking ? (s.booking.status === "BOOKED" ? "Đã đặt" : "Đang dùng") : "Trống"}
                   </Pill>
                 </div>
               </div>
               <p className="font-bold text-slate-900">{s.name}</p>
               <p className="text-xs text-slate-500">
-                {s.location} · {s.capacity} chỗ
+                {s.location} · {s.capacity} chỗ{isMulti ? ` (trống ${avail})` : ""}
               </p>
-              {s.booking ? (
+
+              {bks.length > 0 && (
                 <div className="mt-3 space-y-2">
-                  <p className="text-xs text-slate-700">
-                    {s.booking.status === "BOOKED" ? "Đã đặt trước:" : "Đang dùng:"} <b>{s.booking.userName}</b> ({s.booking.userCode})
-                  </p>
-                  <p className={`font-mono text-sm font-extrabold ${left <= 0 ? "text-rose-600" : "text-amber-700"}`}>
-                    {s.booking.status === "BOOKED" ? `Hẹn lúc ${formatDateTime(s.booking.scheduledAt)}` : formatCountdown(left)}
-                  </p>
-                  {s.upcomingBooking && (
-                    <p className="rounded-lg bg-sky-50 px-2 py-1 text-[11px] font-semibold text-sky-800">
-                      Lịch đặt kế tiếp: {s.upcomingBooking.userCode} lúc {formatDateTime(s.upcomingBooking.scheduledAt)}
-                    </p>
-                  )}
-                  <div className="flex gap-2">
-                    {s.booking.status === "BOOKED" && (
-                      <button onClick={() => run(actions.checkinSpace(s.booking.id))} className={`${btnPrimary} flex-1 !py-1.5 !text-xs`}>
-                        Check-in
-                      </button>
-                    )}
-                    <button onClick={() => run(actions.checkoutSpace(s.booking.id))} className={`${btnSecondary} flex-1 !py-1.5 !text-xs`}>
-                      {s.booking.status === "BOOKED" ? "Hủy đặt" : "Trả chỗ"}
-                    </button>
-                  </div>
+                  {bks.map((bk) => {
+                    const left = bk.dueAt - now;
+                    return (
+                      <div key={bk.id} className="space-y-1.5 rounded-xl border border-amber-200/70 bg-white/80 p-2.5">
+                        <p className="text-xs text-slate-700">
+                          {bk.status === "BOOKED" ? "Đặt trước:" : "Đang dùng:"} <b>{bk.userName}</b> ({bk.userCode})
+                          {isMulti && <span className="ml-1 rounded bg-red-50 px-1.5 py-0.5 text-[10px] font-bold text-red-700">{bk.seats || 1} chỗ</span>}
+                        </p>
+                        <p className={`font-mono text-xs font-extrabold ${left <= 0 ? "text-rose-600" : "text-amber-700"}`}>
+                          {bk.status === "BOOKED" ? `Hẹn lúc ${formatDateTime(bk.scheduledAt)}` : formatCountdown(left)}
+                        </p>
+                        <div className="flex gap-1.5">
+                          {bk.status === "BOOKED" && (
+                            <button onClick={() => run(actions.checkinSpace(bk.id))} className={`${btnPrimary} flex-1 !py-1 !text-[11px]`}>
+                              Check-in
+                            </button>
+                          )}
+                          <button onClick={() => run(actions.checkoutSpace(bk.id))} className={`${btnSecondary} flex-1 !py-1 !text-[11px]`}>
+                            {bk.status === "BOOKED" ? "Hủy đặt" : "Trả chỗ"}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
-              ) : (
-                <button
-                  disabled={!selectedReader}
-                  onClick={() => run(actions.bookSpace(s.id, { userId: Number(selectedReader), minutes: s.kind === "PC" ? 90 : 120 }))}
-                  className={`${btnPrimary} mt-3 w-full !py-1.5 !text-xs`}
-                >
-                  Check-in ({s.kind === "PC" ? "90 phút" : "120 phút"})
-                </button>
+              )}
+
+              {avail > 0 && (
+                <div className="mt-3 space-y-2">
+                  {isMulti && (
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="text-slate-500">Số chỗ Check-in:</span>
+                      <select
+                        value={chosenSeats}
+                        onChange={(e) => setSeatPicks((p) => ({ ...p, [s.id]: Number(e.target.value) }))}
+                        className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold"
+                      >
+                        {Array.from({ length: avail }, (_, i) => i + 1).map((n) => (
+                          <option key={n} value={n}>
+                            {n} chỗ
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  <button
+                    disabled={!selectedReader}
+                    onClick={() =>
+                      run(
+                        actions.bookSpace(s.id, {
+                          userId: Number(selectedReader),
+                          minutes: s.kind === "PC" ? 90 : 120,
+                          seats: isMulti ? chosenSeats : 1,
+                        }),
+                      )
+                    }
+                    className={`${btnPrimary} w-full !py-1.5 !text-xs`}
+                  >
+                    Check-in{isMulti ? ` ${chosenSeats} chỗ` : ""} ({s.kind === "PC" ? "90 phút" : "120 phút"})
+                  </button>
+                </div>
               )}
             </div>
           );

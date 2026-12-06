@@ -56,6 +56,7 @@ _MIGRATIONS = [
     ("borrow_records", "renewed_count", "INT NOT NULL DEFAULT 0"),
     ("search_history", "latency_ms", "INT NOT NULL DEFAULT 0"),
     ("space_bookings", "scheduled_at", "DATETIME NULL"),
+    ("space_bookings", "seats", "INT NOT NULL DEFAULT 1"),
     ("book_requests", "quantity", "INT NOT NULL DEFAULT 1"),
     ("book_requests", "unit_price", "INT NOT NULL DEFAULT 0"),
     ("book_requests", "created_book_id", "INT NULL"),
