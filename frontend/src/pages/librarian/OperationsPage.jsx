@@ -99,7 +99,7 @@ function RequestsTab() {
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [q, setQ] = useState("");
   const [showNew, setShowNew] = useState(false);
-  const [newReq, setNewReq] = useState({ title: "", author: "", year: "", quantity: 3, unitPrice: 120000, reason: "" });
+  const [newReq, setNewReq] = useState({ title: "", author: "", year: "", quantity: "", unitPrice: "", reason: "" });
 
   const getEdit = (r) => ({
     quantity: edits[r.id]?.quantity ?? r.quantity ?? 1,
@@ -130,7 +130,7 @@ function RequestsTab() {
       }),
     );
     if (res.ok) {
-      setNewReq({ title: "", author: "", year: "", quantity: 3, unitPrice: 120000, reason: "" });
+      setNewReq({ title: "", author: "", year: "", quantity: "", unitPrice: "", reason: "" });
       setShowNew(false);
     }
   };
@@ -252,7 +252,7 @@ function RequestsTab() {
             min={1}
             value={newReq.quantity}
             onChange={(e) => setNewReq({ ...newReq, quantity: e.target.value })}
-            placeholder="Số lượng"
+            placeholder="Số lượng (cuốn)"
             className={inputCls}
           />
           <input
@@ -261,7 +261,7 @@ function RequestsTab() {
             step={1000}
             value={newReq.unitPrice}
             onChange={(e) => setNewReq({ ...newReq, unitPrice: e.target.value })}
-            placeholder="Đơn giá (đ)"
+            placeholder="Đơn giá (VNĐ)"
             className={inputCls}
           />
           <input
