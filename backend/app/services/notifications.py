@@ -1,10 +1,12 @@
 """Dịch vụ Thông báo trong ứng dụng (In-app Notification) & Waitlist."""
+import math
 from datetime import timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import Book, BorrowRecord, Notification, Reservation, Waitlist, utcnow
+from .settings_service import get_settings
 
 
 def push_notification(
@@ -83,6 +85,34 @@ def run_reminder_notifications(db: Session) -> int:
             message=f'Mã giữ chỗ {r.code} ("{r.book.title}") sẽ hết hạn lúc {r.expires_at.strftime("%H:%M %d/%m/%Y")}. Vui lòng đến quầy nhận sách.',
             kind="res_soon",
             ref_key=f"res_soon:{r.code}",
+        ):
+            sent += 1
+
+    # 3. Cảnh báo quá hạn trả sách (nhắc 1 lần/ngày cho mọi phiếu đã quá hạn due_at < now)
+    cfg = get_settings(db)
+    late_fee = int(cfg.get("lateFeePerDay") or 2000)
+    overdues = db.scalars(
+        select(BorrowRecord).where(
+            BorrowRecord.status.in_(("BORROWED", "OVERDUE")),
+            BorrowRecord.due_at < now,
+        )
+    ).all()
+    for b in overdues:
+        if b.status == "BORROWED":
+            b.status = "OVERDUE"
+        days_late = max(1, math.ceil((now - b.due_at).total_seconds() / 86400))
+        if b.user and b.user.user_type == "lecturer":
+            fee_note = "Vui lòng sớm hoàn trả sách cho thư viện (Giảng viên không áp dụng phạt tiền mặt)."
+        else:
+            est = f"{days_late * late_fee:,}đ".replace(",", ".")
+            fee_note = f"Phạt tạm tính: {est} (chưa trừ ngày Lễ/Tết). Vui lòng đến quầy trả sách sớm để tránh tăng phí phạt!"
+        if push_notification(
+            db,
+            b.user_id,
+            title=f"Cảnh báo quá hạn trả sách ({days_late} ngày)",
+            message=f'Phiếu {b.code} ("{b.book.title}") đã quá hạn từ ngày {b.due_at.strftime("%d/%m/%Y")}. {fee_note}',
+            kind="overdue",
+            ref_key=f"overdue:{b.code}:{now.date().isoformat()}",
         ):
             sent += 1
     return sent

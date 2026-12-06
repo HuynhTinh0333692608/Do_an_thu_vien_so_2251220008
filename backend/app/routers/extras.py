@@ -52,6 +52,10 @@ def quick_summary(book_id: int, db: Session = Depends(get_db), user: User = Depe
 # ---------------------------------------------------------------- Thông báo (In-app Bell)
 @router.get("/me/notifications")
 def list_notifications(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    from ..services.notifications import run_reminder_notifications
+
+    if run_reminder_notifications(db) > 0:
+        db.commit()
     rows = db.scalars(
         select(Notification).where(Notification.user_id == user.id).order_by(Notification.id.desc()).limit(40)
     ).all()
