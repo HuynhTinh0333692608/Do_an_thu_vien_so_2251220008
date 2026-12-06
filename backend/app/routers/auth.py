@@ -54,7 +54,7 @@ class ProfileIn(BaseModel):
 
 
 class PasswordIn(BaseModel):
-    currentPassword: str
+    currentPassword: str = ""
     newPassword: str = Field(min_length=6, max_length=72)
 
     @field_validator("newPassword")
@@ -107,11 +107,24 @@ def update_me(data: ProfileIn, user: User = Depends(get_current_user), db: Sessi
 
 @router.post("/change-password")
 def change_password(data: PasswordIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    if not verify_password(data.currentPassword, user.password_hash):
-        raise HTTPException(400, "Mật khẩu hiện tại không đúng.")
-    if data.newPassword == data.currentPassword:
+    if user.must_change_password:
+        # Lần đầu đăng nhập: không bắt nhập lại mật khẩu mặc định (nhưng vẫn kiểm tra nếu client có gửi)
+        if data.currentPassword and not verify_password(data.currentPassword, user.password_hash):
+            raise HTTPException(400, "Mật khẩu hiện tại không đúng.")
+    else:
+        if not data.currentPassword or not verify_password(data.currentPassword, user.password_hash):
+            raise HTTPException(400, "Mật khẩu hiện tại không đúng.")
+    if verify_password(data.newPassword, user.password_hash):
         raise HTTPException(400, "Mật khẩu mới không được trùng với mật khẩu hiện tại.")
     user.password_hash = hash_password(data.newPassword)
     user.must_change_password = False
     db.commit()
     return {"message": "Đã đổi mật khẩu thành công.", "user": user_out(user)}
+
+
+@router.post("/skip-first-password")
+def skip_first_password(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Cho phép người dùng bỏ qua bước đổi mật khẩu lần đầu để vào hệ thống ngay."""
+    user.must_change_password = False
+    db.commit()
+    return {"message": "Đã bỏ qua đổi mật khẩu lần đầu. Bạn có thể đổi mật khẩu bất cứ lúc nào trong Hồ sơ cá nhân.", "user": user_out(user)}

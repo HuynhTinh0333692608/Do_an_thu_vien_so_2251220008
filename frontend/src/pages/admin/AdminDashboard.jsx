@@ -278,6 +278,7 @@ function UsersSection() {
   const [editing, setEditing] = useState(null);
   const [locking, setLocking] = useState(null);
   const [importing, setImporting] = useState(false);
+  const [dupMode, setDupMode] = useState("skip");
   const [importReport, setImportReport] = useState(null);
   const excelRef = useRef(null);
 
@@ -288,6 +289,7 @@ function UsersSection() {
     try {
       const fd = new FormData();
       fd.append("file", file);
+      fd.append("duplicate_mode", dupMode);
       const res = await api.upload("/admin/users/import-excel", fd);
       setImportReport(res);
       notify(res.message, "success");
@@ -312,7 +314,7 @@ function UsersSection() {
         title="Quản lý người dùng (RBAC)"
         subtitle="Nhập danh sách Sinh viên / Giảng viên / Thủ thư từ file Excel (.xlsx), phân quyền và đình chỉ tài khoản."
         actions={
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <input
               ref={excelRef}
               type="file"
@@ -320,6 +322,15 @@ function UsersSection() {
               accept=".xlsx,.xlsm,.csv"
               onChange={(e) => handleImportExcel(e.target.files?.[0])}
             />
+            <select
+              value={dupMode}
+              onChange={(e) => setDupMode(e.target.value)}
+              title="Cách xử lý khi mã số hoặc email trong Excel bị trùng với tài khoản đã có"
+              className={`${inputCls} !w-auto !py-2 !text-xs font-semibold`}
+            >
+              <option value="skip">Khi trùng: Bỏ qua tài khoản trùng (An toàn)</option>
+              <option value="update">Khi trùng: Cập nhật thông tin (Giữ nguyên MK)</option>
+            </select>
             <button
               onClick={() => run(actions.downloadFile("/admin/users/import-template", "Mau_Nhap_Danh_Sach_Nguoi_Dung_DAU.xlsx"))}
               className={btnSecondary}
@@ -342,8 +353,16 @@ function UsersSection() {
       {importReport && (
         <div className="mb-4 rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4 text-xs text-emerald-900">
           <p className="font-bold">{importReport.message}</p>
+          <div className="mt-1.5 flex flex-wrap gap-2 text-[11px]">
+            <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 font-semibold text-emerald-800">Thêm mới: {importReport.created ?? 0}</span>
+            <span className="rounded-full bg-blue-100 px-2.5 py-0.5 font-semibold text-blue-800">Cập nhật: {importReport.updated ?? 0}</span>
+            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 font-semibold text-amber-800">Trùng đã bỏ qua: {importReport.skippedDuplicates ?? 0}</span>
+            {(importReport.skippedErrors ?? 0) > 0 && (
+              <span className="rounded-full bg-rose-100 px-2.5 py-0.5 font-semibold text-rose-800">Dòng lỗi: {importReport.skippedErrors}</span>
+            )}
+          </div>
           {importReport.errors?.length > 0 && (
-            <ul className="mt-1.5 list-disc pl-5 text-rose-700">
+            <ul className="mt-2 list-disc pl-5 text-rose-700">
               {importReport.errors.map((e, i) => (
                 <li key={i}>{e}</li>
               ))}

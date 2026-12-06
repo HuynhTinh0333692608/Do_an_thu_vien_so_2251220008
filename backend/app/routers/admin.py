@@ -7,7 +7,7 @@ from typing import Literal
 
 import openpyxl
 from openpyxl.styles import Alignment, Font, PatternFill
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
@@ -277,10 +277,15 @@ def download_users_template():
 @router.post("/users/import-excel")
 async def import_users_excel(
     file: UploadFile = File(...),
+    duplicate_mode: Literal["skip", "update"] = Form("skip"),
     db: Session = Depends(get_db),
     me: User = Depends(get_current_user),
 ):
-    """Nhập hàng loạt người dùng (Sinh viên, Giảng viên, Thủ thư) từ file Excel (.xlsx) hoặc CSV."""
+    """Nhập hàng loạt người dùng (Sinh viên, Giảng viên, Thủ thư) từ file Excel (.xlsx) hoặc CSV.
+    duplicate_mode:
+      - 'skip' (mặc định): Bỏ qua tài khoản đã tồn tại (trùng Mã số hoặc Email), chỉ thêm mới.
+      - 'update': Cập nhật thông tin (Họ tên, Vai trò, Lớp, Bộ môn) cho mã số trùng nhưng GIỮ NGUYÊN mật khẩu đã có.
+    """
     fname = (file.filename or "").lower()
     raw = await file.read()
     if not raw:
@@ -315,7 +320,7 @@ async def import_users_excel(
                 return row[k].strip()
         return ""
 
-    created = updated = skipped = 0
+    created = updated = skipped_dup = skipped_err = 0
     errors: list[str] = []
     pw_hash_cache: dict[str, str] = {}
     existing_by_code = {u.code.upper(): u for u in db.scalars(select(User)).all()}
@@ -325,7 +330,7 @@ async def import_users_excel(
         code = _pick(row, "maso", "code", "mssv", "magv", "manv", "manguoidung").upper()
         name = _pick(row, "hovaten", "fullname", "name", "ten")
         if not code or not name:
-            skipped += 1
+            skipped_err += 1
             errors.append(f"Dòng {idx}: Thiếu Mã số hoặc Họ và tên.")
             continue
 
@@ -357,8 +362,12 @@ async def import_users_excel(
 
         existing = existing_by_code.get(code)
         if existing:
+            if duplicate_mode == "skip" or existing.id == me.id or existing.code.upper() == "ADMIN":
+                skipped_dup += 1
+                continue
+            # Chế độ 'update': cập nhật thông tin hành chính nhưng GIỮ NGUYÊN mật khẩu hiện tại
             existing.full_name = name[:150]
-            existing.role = role if existing.id != me.id else existing.role
+            existing.role = role
             existing.user_type = _normalize_type(existing.role, utype)
             existing.class_name = class_name[:50]
             existing.subject = subject[:120]
@@ -368,7 +377,14 @@ async def import_users_excel(
             updated += 1
         else:
             if email in existing_emails:
+                if duplicate_mode == "skip":
+                    skipped_dup += 1
+                    errors.append(f"Dòng {idx} ({code}): Email '{email}' đã thuộc tài khoản khác — đã bỏ qua.")
+                    continue
                 email = f"{code.lower()}@dau.edu.vn"
+                if email in existing_emails:
+                    skipped_dup += 1
+                    continue
             pw_key = pw[:72]
             if pw_key not in pw_hash_cache:
                 pw_hash_cache[pw_key] = hash_password(pw_key)
@@ -389,14 +405,31 @@ async def import_users_excel(
             existing_emails[email] = -1
             created += 1
 
-    write_log(db, me, "IMPORT_USERS_EXCEL", fname[:60], f"Nhập Excel: thêm mới {created}, cập nhật {updated}, bỏ qua {skipped}")
+    mode_label = "Bỏ qua trùng" if duplicate_mode == "skip" else "Cập nhật (giữ MK)"
+    write_log(
+        db,
+        me,
+        "IMPORT_USERS_EXCEL",
+        fname[:60],
+        f"Nhập Excel ({mode_label}): thêm mới {created}, cập nhật {updated}, bỏ qua trùng {skipped_dup}, lỗi {skipped_err}",
+    )
     db.commit()
+    parts = [f"thêm mới {created}"]
+    if updated:
+        parts.append(f"cập nhật {updated} (giữ nguyên mật khẩu)")
+    if skipped_dup:
+        parts.append(f"bỏ qua {skipped_dup} tài khoản trùng")
+    if skipped_err:
+        parts.append(f"{skipped_err} dòng lỗi")
     return {
         "created": created,
         "updated": updated,
-        "skipped": skipped,
+        "skipped": skipped_dup + skipped_err,
+        "skippedDuplicates": skipped_dup,
+        "skippedErrors": skipped_err,
+        "duplicateMode": duplicate_mode,
         "errors": errors[:20],
-        "message": f"Đã nhập xong danh sách: thêm mới {created}, cập nhật {updated}" + (f", bỏ qua {skipped} dòng lỗi." if skipped else "."),
+        "message": f"Đã nhập xong danh sách ({mode_label}): {', '.join(parts)}.",
     }
 
 

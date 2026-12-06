@@ -33,8 +33,13 @@ export default function AuthProvider({ children }) {
         setUser(d.user);
         return d.user;
       },
-      async changeFirstPassword(currentPassword, newPassword) {
-        const d = await api.post("/auth/change-password", { currentPassword, newPassword });
+      async changeFirstPassword(newPassword) {
+        const d = await api.post("/auth/change-password", { currentPassword: "", newPassword });
+        if (d?.user) setUser(d.user);
+        return d;
+      },
+      async skipFirstPassword() {
+        const d = await api.post("/auth/skip-first-password", {});
         if (d?.user) setUser(d.user);
         return d;
       },
