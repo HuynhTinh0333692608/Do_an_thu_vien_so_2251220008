@@ -4,7 +4,7 @@ import { QrLabelsModal } from "../../components/BookExtraModals";
 import { EmptyState, Modal, PageHeader, Pill, Tabs } from "../../components/ui";
 import { useLibrary } from "../../context/libraryContext";
 import { api, assetUrl } from "../../services/api";
-import { ACCESS_META, formatDateTime, formatVND } from "../../utils/helpers";
+import { ACCESS_META, formatDate, formatDateTime, formatVND } from "../../utils/helpers";
 import { btnPrimary, btnSecondary, COPY_STATUS_STYLE, inputCls, labelCls } from "../../utils/styles";
 
 /** Quản lý kho sách: Sách giấy truyền thống, Sách bản số và Duyệt tài liệu số do độc giả đóng góp. */
@@ -538,7 +538,7 @@ function EditBookModal({ book, categories, shelves, onClose }) {
 }
 
 function CopiesModal({ book, onClose }) {
-  const { actions, run } = useLibrary();
+  const { borrows, reservations, actions, run } = useLibrary();
   const [raw, setRaw] = useState("");
   const [qrOpen, setQrOpen] = useState(false);
   if (!book) return null;
@@ -599,9 +599,23 @@ function CopiesModal({ book, onClose }) {
       <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
         {(book.copies || []).map((c) => {
           const busy = c.status === "RESERVED" || c.status === "BORROWED";
+          const activeBorrow = c.status === "BORROWED" ? borrows.find((b) => b.barcode === c.barcode) : null;
+          const activeRes = c.status === "RESERVED" ? reservations.find((r) => r.barcode === c.barcode) : null;
           return (
             <div key={c.id} className="flex items-center gap-3 px-4 py-2.5 text-sm">
-              <span className="flex-1 font-mono font-bold text-slate-800">{c.barcode}</span>
+              <div className="min-w-0 flex-1">
+                <p className="font-mono font-bold text-slate-800">{c.barcode}</p>
+                {activeBorrow && (
+                  <p className="mt-0.5 text-xs text-rose-700">
+                    Đang mượn: <b>{activeBorrow.userName}</b> ({activeBorrow.userCode}) · Phiếu <span className="font-mono">{activeBorrow.id}</span> · Hạn trả {formatDate(activeBorrow.dueAt)}
+                  </p>
+                )}
+                {activeRes && (
+                  <p className="mt-0.5 text-xs text-amber-700">
+                    Đang giữ chỗ: <b>{activeRes.userName}</b> ({activeRes.userCode}) · Mã <span className="font-mono">{activeRes.code}</span>
+                  </p>
+                )}
+              </div>
               {busy ? (
                 <Pill className={COPY_STATUS_STYLE[c.status]}>{c.status}</Pill>
               ) : (
