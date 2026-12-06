@@ -59,6 +59,8 @@ _MIGRATIONS = [
     ("book_requests", "quantity", "INT NOT NULL DEFAULT 1"),
     ("book_requests", "unit_price", "INT NOT NULL DEFAULT 0"),
     ("book_requests", "created_book_id", "INT NULL"),
+    ("penalties", "payment_status", "VARCHAR(20) NOT NULL DEFAULT 'UNPAID'"),
+    ("penalties", "transfer_note", "VARCHAR(200) NOT NULL DEFAULT ''"),
 ]
 
 

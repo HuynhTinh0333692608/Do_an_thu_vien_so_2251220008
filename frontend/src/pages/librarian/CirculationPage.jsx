@@ -4,6 +4,7 @@ import BarcodeScannerModal from "../../components/BarcodeScannerModal";
 import ReaderCodePicker from "../../components/ReaderCodePicker";
 import { EmptyState, PageHeader, Pill, Tabs } from "../../components/ui";
 import { useLibrary } from "../../context/libraryContext";
+import { api } from "../../services/api";
 import { CONDITION_OPTIONS, calcPenalty, formatCountdown, formatDate, formatDateTime, formatVND, readerLimits, useNow } from "../../utils/helpers";
 import { btnPrimary, btnSecondary, COPY_STATUS_STYLE, inputCls, labelCls, TYPE_LABEL } from "../../utils/styles";
 
@@ -396,11 +397,22 @@ function ReturnTab() {
 
 /* ------------------------------ PHẠT ------------------------------ */
 function PenaltyTab() {
-  const { penalties, actions, run } = useLibrary();
+  const { penalties, actions, run, notify } = useLibrary();
   if (!penalties.length) return <EmptyState icon={Banknote} title="Chưa có phiếu phạt nào" />;
+
+  const rejectVerify = async (code) => {
+    try {
+      const r = await api.post(`/penalties/${code}/reject-verify`, {});
+      notify(r.message, "warning");
+      await actions.refresh();
+    } catch (e) {
+      notify(e.message, "error");
+    }
+  };
+
   return (
-    <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-      <table className="w-full text-sm">
+    <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <table className="w-full min-w-[760px] text-sm">
         <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
           <tr>
             <th className="px-4 py-3">Mã</th>
@@ -408,45 +420,71 @@ function PenaltyTab() {
             <th className="px-4 py-3">Sách / Lý do</th>
             <th className="px-4 py-3 text-right">Số tiền</th>
             <th className="px-4 py-3">Trạng thái</th>
-            <th className="px-4 py-3" />
+            <th className="px-4 py-3 text-right">Xử lý thu phạt</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
-          {penalties.map((p) => (
-            <tr key={p.id}>
-              <td className="px-4 py-3 font-mono text-xs font-bold">{p.id}</td>
-              <td className="px-4 py-3">
-                <p className="font-semibold">{p.userName}</p>
-                <p className="text-xs text-slate-500">{p.userCode}</p>
-              </td>
-              <td className="px-4 py-3">
-                <p>{p.bookTitle}</p>
-                <p className="text-xs text-slate-500">{p.reason}</p>
-              </td>
-              <td className="px-4 py-3 text-right font-bold">{formatVND(p.amount)}</td>
-              <td className="px-4 py-3">
-                <Pill className={p.paid ? "bg-emerald-50 text-emerald-700 ring-emerald-200" : "bg-rose-50 text-rose-700 ring-rose-200"}>
-                  {p.paid ? `Đã thu ${formatDateTime(p.paidAt)}` : "Chưa thu"}
-                </Pill>
-              </td>
-              <td className="px-4 py-3 text-right">
-                <div className="flex justify-end gap-2">
-                  <button
-                    onClick={() => run(actions.downloadFile(`/circulation/receipt/penalty/${p.id}`, `bien-lai-${p.id}.pdf`, true))}
-                    className={`${btnSecondary} !px-2.5 !py-1.5 !text-xs`}
-                    title="In biên lai thu phạt PDF"
-                  >
-                    <Printer size={13} /> Biên lai
-                  </button>
-                  {!p.paid && (
-                    <button onClick={() => run(actions.payPenalty(p.id))} className={`${btnPrimary} !px-3 !py-1.5 !text-xs`}>
-                      Thu tiền
-                    </button>
+          {penalties.map((p) => {
+            const isPendingOnline = !p.paid && p.paymentStatus === "PENDING_VERIFY";
+            return (
+              <tr key={p.id} className={isPendingOnline ? "bg-sky-50/50" : ""}>
+                <td className="px-4 py-3 font-mono text-xs font-bold">{p.id}</td>
+                <td className="px-4 py-3">
+                  <p className="font-semibold">{p.userName}</p>
+                  <p className="text-xs text-slate-500">{p.userCode}</p>
+                </td>
+                <td className="px-4 py-3">
+                  <p>{p.bookTitle}</p>
+                  <p className="text-xs text-slate-500">{p.reason}</p>
+                  {isPendingOnline && (
+                    <p className="mt-1 text-xs font-semibold text-sky-800">
+                      Độc giả báo đã chuyển khoản VietQR · ND: <span className="rounded bg-white px-1.5 py-0.5 font-mono font-bold ring-1 ring-sky-200">{p.transferNote}</span>
+                    </p>
                   )}
-                </div>
-              </td>
-            </tr>
-          ))}
+                </td>
+                <td className="px-4 py-3 text-right font-bold text-red-700">{formatVND(p.amount)}</td>
+                <td className="px-4 py-3">
+                  <Pill
+                    className={
+                      p.paid
+                        ? "bg-emerald-50 text-emerald-700 ring-emerald-200"
+                        : isPendingOnline
+                          ? "bg-sky-100 text-sky-800 ring-sky-300"
+                          : "bg-rose-50 text-rose-700 ring-rose-200"
+                    }
+                  >
+                    {p.paid ? `Đã thu ${formatDateTime(p.paidAt)}` : isPendingOnline ? "Chờ xác thực CK online" : "Chưa thu"}
+                  </Pill>
+                </td>
+                <td className="px-4 py-3 text-right">
+                  <div className="flex flex-wrap justify-end gap-2">
+                    <button
+                      onClick={() => run(actions.downloadFile(`/circulation/receipt/penalty/${p.id}`, `bien-lai-${p.id}.pdf`, true))}
+                      className={`${btnSecondary} !px-2.5 !py-1.5 !text-xs`}
+                      title="In biên lai thu phạt PDF"
+                    >
+                      <Printer size={13} /> Biên lai
+                    </button>
+                    {!p.paid && (
+                      <>
+                        <button onClick={() => run(actions.payPenalty(p.id))} className={`${btnPrimary} !px-3 !py-1.5 !text-xs`}>
+                          {isPendingOnline ? "Xác thực đã nhận CK" : "Thu tiền"}
+                        </button>
+                        {isPendingOnline && (
+                          <button
+                            onClick={() => rejectVerify(p.id)}
+                            className="rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                          >
+                            Chưa khớp
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>

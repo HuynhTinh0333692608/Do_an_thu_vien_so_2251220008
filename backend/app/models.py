@@ -152,6 +152,8 @@ class Penalty(Base):
     reason: Mapped[str] = mapped_column(String(500))
     amount: Mapped[int] = mapped_column(Integer)
     paid: Mapped[bool] = mapped_column(Boolean, default=False)
+    payment_status: Mapped[str] = mapped_column(String(20), default="UNPAID")  # UNPAID | PENDING_VERIFY | PAID | REJECTED
+    transfer_note: Mapped[str] = mapped_column(String(200), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     paid_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 

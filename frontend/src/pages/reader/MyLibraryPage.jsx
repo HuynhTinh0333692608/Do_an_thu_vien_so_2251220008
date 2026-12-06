@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  Archive, Award, BookMarked, BookOpen, CalendarClock, CalendarPlus, Camera, CheckCircle2, Clock, FilePlus2, FileUp, Heart, History, Laptop, QrCode, Receipt, Search, Sparkles, Ticket, TriangleAlert,
+  Archive, Award, BookMarked, BookOpen, CalendarClock, CalendarPlus, Camera, CheckCircle2, Clock, Copy, CreditCard, FilePlus2, FileUp, Heart, History, Laptop, QrCode, Receipt, Search, Send, Sparkles, Ticket, TriangleAlert,
 } from "lucide-react";
 import BarcodeScannerModal from "../../components/BarcodeScannerModal";
 import BookCard from "../../components/BookCard";
-import { EmptyState, PageHeader, Pill, StatCard, Tabs } from "../../components/ui";
+import { EmptyState, Modal, PageHeader, Pill, StatCard, Tabs } from "../../components/ui";
 import { useLibrary } from "../../context/libraryContext";
 import { api } from "../../services/api";
 import { ACCESS_META, calcPenalty, formatCountdown, formatDate, formatDateTime, formatVND, readerLimits, useNow } from "../../utils/helpers";
@@ -40,6 +40,8 @@ export default function MyLibraryPage({ onRead }) {
   const [qrInput, setQrInput] = useState("");
   const [qrCamOpen, setQrCamOpen] = useState(false);
   const [qrMsg, setQrMsg] = useState(null);
+  const [payPenaltyModal, setPayPenaltyModal] = useState(null);
+  const [sendingPenaltyVerify, setSendingPenaltyVerify] = useState(false);
   const [mySubs, setMySubs] = useState({ approvedUploadsCount: 0, restrictedReadCredits: 0, nextRewardRemaining: 3, items: [] });
   const [myUnlocks, setMyUnlocks] = useState({ approvedBookIds: [], pendingBookIds: [] });
   const [rewardQuery, setRewardQuery] = useState("");
@@ -654,8 +656,8 @@ export default function MyLibraryPage({ onRead }) {
 
       {tab === "penalty" &&
         (penalties.length ? (
-          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-            <table className="w-full text-sm">
+          <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <table className="w-full min-w-[680px] text-sm">
               <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
                 <tr>
                   <th className="px-4 py-3">Mã</th>
@@ -663,22 +665,56 @@ export default function MyLibraryPage({ onRead }) {
                   <th className="px-4 py-3">Lý do</th>
                   <th className="px-4 py-3 text-right">Số tiền</th>
                   <th className="px-4 py-3">Trạng thái</th>
+                  <th className="px-4 py-3 text-right">Thanh toán online</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {penalties.map((p) => (
-                  <tr key={p.id}>
-                    <td className="px-4 py-3 font-mono text-xs">{p.id}</td>
-                    <td className="px-4 py-3">{p.bookTitle}</td>
-                    <td className="px-4 py-3 text-slate-600">{p.reason}</td>
-                    <td className="px-4 py-3 text-right font-semibold">{formatVND(p.amount)}</td>
-                    <td className="px-4 py-3">
-                      <Pill className={p.paid ? "bg-emerald-50 text-emerald-700 ring-emerald-200" : "bg-rose-50 text-rose-700 ring-rose-200"}>
-                        {p.amount === 0 ? "Đã ghi nhận" : p.paid ? "Đã thanh toán" : "Chưa thanh toán"}
-                      </Pill>
-                    </td>
-                  </tr>
-                ))}
+                {penalties.map((p) => {
+                  const st = p.paymentStatus || (p.paid ? "PAID" : "UNPAID");
+                  return (
+                    <tr key={p.id}>
+                      <td className="px-4 py-3 font-mono text-xs font-bold">{p.id}</td>
+                      <td className="px-4 py-3">{p.bookTitle}</td>
+                      <td className="px-4 py-3 text-slate-600">{p.reason}</td>
+                      <td className="px-4 py-3 text-right font-semibold text-red-700">{formatVND(p.amount)}</td>
+                      <td className="px-4 py-3">
+                        <Pill
+                          className={
+                            p.paid || p.amount === 0
+                              ? "bg-emerald-50 text-emerald-700 ring-emerald-200"
+                              : st === "PENDING_VERIFY"
+                                ? "bg-sky-50 text-sky-700 ring-sky-200"
+                                : st === "REJECTED"
+                                  ? "bg-amber-50 text-amber-800 ring-amber-200"
+                                  : "bg-rose-50 text-rose-700 ring-rose-200"
+                          }
+                        >
+                          {p.amount === 0
+                            ? "Đã ghi nhận"
+                            : p.paid
+                              ? "Đã thanh toán"
+                              : st === "PENDING_VERIFY"
+                                ? "Chờ Thủ thư xác thực CK"
+                                : st === "REJECTED"
+                                  ? "CK chưa khớp — thử lại"
+                                  : "Chưa thanh toán"}
+                        </Pill>
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        {!p.paid && p.amount > 0 ? (
+                          <button
+                            onClick={() => setPayPenaltyModal(p)}
+                            className={`${st === "PENDING_VERIFY" ? btnSecondary : btnPrimary} !px-3 !py-1.5 !text-xs`}
+                          >
+                            <CreditCard size={14} /> {st === "PENDING_VERIFY" ? "Xem QR / Xác thực lại" : "Chuyển khoản QR"}
+                          </button>
+                        ) : (
+                          <span className="text-xs text-slate-400">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -890,6 +926,72 @@ export default function MyLibraryPage({ onRead }) {
         ) : (
           <EmptyState icon={History} title="Chưa có lịch sử tìm kiếm" />
         ))}
+      {payPenaltyModal && (
+        <Modal title={`Thanh toán online phiếu phạt ${payPenaltyModal.id}`} onClose={() => setPayPenaltyModal(null)}>
+          <div className="space-y-4 text-center">
+            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5 text-left text-xs">
+              <p className="font-bold text-slate-900">{payPenaltyModal.bookTitle}</p>
+              <p className="mt-0.5 text-slate-600">{payPenaltyModal.reason}</p>
+              <div className="mt-2 flex items-center justify-between border-t border-slate-200 pt-2">
+                <span className="text-slate-600">Tổng tiền phạt cần thanh toán:</span>
+                <span className="text-base font-extrabold text-red-700">{formatVND(payPenaltyModal.amount)}</span>
+              </div>
+            </div>
+
+            <div className="flex flex-col items-center">
+              <img
+                src="/vietqr-payment.jpg"
+                alt="Mã VietQR nộp phạt HUYNH TINH - 0333692608"
+                className="w-60 rounded-2xl border border-slate-200 shadow-md"
+              />
+              <p className="mt-2 text-xs font-bold text-slate-800">Chủ TK: HUYNH TINH · STK: 0333692608 (MB Bank / VietQR)</p>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-left text-xs">
+              <div>
+                <p className="text-[11px] text-amber-800">Nội dung chuyển khoản (để Thủ thư đối chiếu xóa nợ phạt):</p>
+                <p className="font-mono text-sm font-extrabold text-slate-900">{payPenaltyModal.transferNote}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(payPenaltyModal.transferNote || "");
+                  notify("Đã sao chép nội dung chuyển khoản!", "success");
+                }}
+                className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50"
+              >
+                <Copy size={13} /> Chép
+              </button>
+            </div>
+
+            <div className="flex gap-2 pt-1">
+              <button type="button" onClick={() => setPayPenaltyModal(null)} className={`${btnSecondary} flex-1`}>
+                Đóng
+              </button>
+              <button
+                type="button"
+                disabled={sendingPenaltyVerify}
+                onClick={async () => {
+                  setSendingPenaltyVerify(true);
+                  try {
+                    const r = await api.post(`/penalties/${payPenaltyModal.id}/request-verify`, {});
+                    notify(r.message, "success");
+                    setPayPenaltyModal(null);
+                    await actions.refresh();
+                  } catch (err) {
+                    notify(err.message, "error");
+                  } finally {
+                    setSendingPenaltyVerify(false);
+                  }
+                }}
+                className={`${btnPrimary} flex-[2]`}
+              >
+                <Send size={15} /> {sendingPenaltyVerify ? "Đang gửi…" : "Đã chuyển khoản — Yêu cầu Thủ thư xác thực"}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
       {qrCamOpen && (
         <BarcodeScannerModal
           title="Quét mã QR dán trên bàn máy tính / phòng học"

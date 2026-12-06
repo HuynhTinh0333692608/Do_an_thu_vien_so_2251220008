@@ -128,6 +128,8 @@ def penalty_out(p: Penalty) -> dict:
         "reason": p.reason,
         "amount": p.amount,
         "paid": p.paid,
+        "paymentStatus": "PAID" if p.paid else (p.payment_status or "UNPAID"),
+        "transferNote": p.transfer_note or f"PHAT {p.user.code} {p.code.replace('-', '')}",
         "createdAt": ms(p.created_at),
         "paidAt": ms(p.paid_at),
     }

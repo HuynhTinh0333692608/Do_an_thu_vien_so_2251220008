@@ -148,14 +148,78 @@ def return_book(data: ReturnIn, db: Session = Depends(get_db), user: User = Depe
     return {"message": msg, "total": pen["total"], "excludedHolidays": pen["excludedHolidays"]}
 
 
+@router.post("/penalties/{code}/request-verify")
+def request_penalty_verify(code: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Độc giả báo đã chuyển khoản online nộp phạt qua VietQR và gửi yêu cầu Thủ thư xác thực."""
+    from ..services.notifications import push_notification
+
+    p = db.scalar(select(Penalty).where(Penalty.code == code))
+    if not p:
+        raise HTTPException(404, "Không tìm thấy phiếu phạt.")
+    if user.role == "reader" and p.user_id != user.id:
+        raise HTTPException(403, "Bạn không thể thao tác trên phiếu phạt của người khác.")
+    if p.paid or p.amount <= 0:
+        raise HTTPException(400, "Phiếu phạt này đã được thanh toán hoặc không phát sinh tiền phạt.")
+    note = f"PHAT {p.user.code} {p.code.replace('-', '')}"
+    p.payment_status = "PENDING_VERIFY"
+    p.transfer_note = note
+    staff_users = db.scalars(select(User).where(User.role.in_(STAFF), User.status == "active")).all()
+    for st in staff_users:
+        push_notification(
+            db,
+            st.id,
+            title="Yêu cầu xác thực chuyển khoản nộp phạt",
+            message=f"Độc giả {p.user.full_name} ({p.user.code}) đã chuyển khoản nộp phạt {circulation.fmt_vnd(p.amount)} cho phiếu {p.code} (ND: {note}). Vui lòng kiểm tra và xác nhận!",
+            kind="penalty_verify",
+        )
+    db.commit()
+    return {
+        "message": f"Đã gửi yêu cầu xác thực chuyển khoản {circulation.fmt_vnd(p.amount)} (ND: {note}) tới Thủ thư!",
+        "paymentStatus": "PENDING_VERIFY",
+        "transferNote": note,
+    }
+
+
+@router.post("/penalties/{code}/reject-verify")
+def reject_penalty_verify(code: str, db: Session = Depends(get_db), user: User = Depends(require_roles(*STAFF))):
+    """Thủ thư từ chối xác thực khi chưa thấy giao dịch chuyển khoản khớp."""
+    from ..services.notifications import push_notification
+
+    p = db.scalar(select(Penalty).where(Penalty.code == code))
+    if not p:
+        raise HTTPException(404, "Không tìm thấy phiếu phạt.")
+    if p.paid:
+        raise HTTPException(400, "Phiếu phạt này đã được thu.")
+    p.payment_status = "REJECTED"
+    push_notification(
+        db,
+        p.user_id,
+        title="Giao dịch nộp phạt chưa được xác nhận",
+        message=f"Thủ thư chưa thấy khoản chuyển khoản khớp cho phiếu phạt {p.code} ({circulation.fmt_vnd(p.amount)}). Vui lòng kiểm tra lại và gửi yêu cầu xác thực lại.",
+        kind="WARNING",
+    )
+    db.commit()
+    return {"message": f"Đã đánh dấu chưa khớp cho phiếu phạt {p.code}."}
+
+
 @router.post("/penalties/{code}/pay")
 def pay_penalty(code: str, db: Session = Depends(get_db), user: User = Depends(require_roles(*STAFF))):
+    from ..services.notifications import push_notification
+
     p = db.scalar(select(Penalty).where(Penalty.code == code))
     if not p:
         raise HTTPException(404, "Không tìm thấy phiếu phạt.")
     if p.paid:
         raise HTTPException(400, "Phiếu phạt này đã được thu.")
     p.paid = True
+    p.payment_status = "PAID"
     p.paid_at = utcnow()
+    push_notification(
+        db,
+        p.user_id,
+        title="Đã xác nhận thanh toán phiếu phạt",
+        message=f"Thủ thư đã xác nhận thu đủ {circulation.fmt_vnd(p.amount)} cho phiếu phạt {p.code}. Khoản nợ phạt của bạn đã được xóa!",
+        kind="SUCCESS",
+    )
     db.commit()
     return {"message": f"Đã ghi nhận thu {circulation.fmt_vnd(p.amount)} cho phiếu {p.code}."}
