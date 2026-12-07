@@ -244,13 +244,14 @@ def lookup_by_isbn(raw_isbn: str) -> dict | None:
 
 
 def find_reference_links(title: str = "", author: str = "", isbn: str = "", direct_url: str = "", direct_source: str = "") -> list[dict]:
-    """Tạo danh sách link web đối chiếu thực tế (Wikipedia, Open Library, Google, Google Books, Fahasa, Goodreads)
-    để Thủ thư bấm mở đọc nội dung thật và kiểm chứng phần AI tóm tắt trước khi duyệt xuất bản."""
+    """Tìm các link TRANG SÁCH / BÀI VIẾT TRỰC TIẾP (Tiki Nhà Sách, Open Library, Wikipedia)
+    để Thủ thư bấm vào là đọc thẳng nội dung cuốn sách ngay lập tức, không phải tìm kiếm lại."""
     clean_title = (title or "").strip()
     clean_author = (author or "").strip()
     clean_isbn = re.sub(r"[^0-9Xx]", "", isbn or "").upper()
     links: list[dict] = []
     seen_urls: set[str] = set()
+    hdr = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36"}
 
     def _add(label: str, url: str, badge: str, desc: str):
         if not url or url in seen_urls:
@@ -258,16 +259,70 @@ def find_reference_links(title: str = "", author: str = "", isbn: str = "", dire
         seen_urls.add(url)
         links.append({"label": label, "url": url, "badge": badge, "desc": desc})
 
-    # 1. Link trực tiếp đã khớp từ Open Library / Google Books (nếu có)
+    # 1. Link trang sách gốc đã khớp trực tiếp từ Open Library / Google Books (nếu có)
     if direct_url:
         src_name = "Google Books" if direct_source == "google_books" else "Open Library"
-        _add(f"Trang sách gốc trên {src_name}", direct_url, "Khớp trực tiếp", "Mở trực tiếp biểu ghi sách thật đã đối chiếu")
+        _add(f"{clean_title or 'Trang sách gốc'} — {src_name}", direct_url, src_name, "Mở thẳng trang thông tin sách gốc đã đối chiếu")
 
-    # 2. Tra cứu bài viết Wikipedia (Việt + Anh) theo nhan đề sách (API miễn phí, không cần Key)
-    if len(clean_title) >= 3:
-        for lang, lang_label in (("vi", "Wikipedia Tiếng Việt"), ("en", "Wikipedia Tiếng Anh")):
+    q_search = clean_title or clean_isbn
+    if not q_search:
+        return links
+
+    with httpx.Client(timeout=4.5, headers=hdr, follow_redirects=True) as client:
+        # 2. Nhà Sách Tiki API (category=8322 = Nhà Sách Tiki) -> link TRỰC TIẾP trang sách tiếng Việt!
+        try:
+            r = client.get("https://tiki.vn/api/v2/products", params={"q": q_search, "category": 8322, "limit": 3})
+            items = (r.json().get("data") or []) if r.status_code == 200 else []
+            if not items:
+                r2 = client.get("https://tiki.vn/api/v2/products", params={"q": q_search, "limit": 3})
+                items = (r2.json().get("data") or []) if r2.status_code == 200 else []
+            for it in items[:2]:
+                url_path = str(it.get("url_path") or "").lstrip("/")
+                name = str(it.get("name") or "").strip()
+                if not url_path or not name:
+                    continue
+                price = int(it.get("price") or 0)
+                a_name = str(it.get("author_name") or "").strip()
+                meta_parts = [p for p in [a_name, f"Giá bìa tham khảo: {price:,}đ".replace(",", ".") if price > 0 else ""] if p]
+                _add(
+                    name[:110],
+                    f"https://tiki.vn/{url_path}",
+                    "Nhà Sách Tiki",
+                    " · ".join(meta_parts) if meta_parts else "Mở thẳng trang sách để đọc mô tả chi tiết & mục lục",
+                )
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Tiki direct lookup lỗi: %s", exc)
+
+        # 3. Open Library Works API -> link TRỰC TIẾP trang tác phẩm quốc tế
+        if clean_isbn and not any("openlibrary.org" in x["url"] for x in links):
+            _add(
+                f"{clean_title or f'ISBN {clean_isbn}'} — Open Library",
+                f"https://openlibrary.org/isbn/{clean_isbn}",
+                "Open Library",
+                "Mở thẳng hồ sơ xuất bản quốc tế theo mã ISBN",
+            )
+        elif len(clean_title) >= 3 and not any("openlibrary.org" in x["url"] for x in links):
             try:
-                with httpx.Client(timeout=3.5) as client:
+                r = client.get(OPEN_LIBRARY_URL, params={"title": clean_title, "limit": 2})
+                if r.status_code == 200:
+                    for d in (r.json().get("docs") or [])[:1]:
+                        key = d.get("key")
+                        c_title = str(d.get("title") or "").strip()
+                        c_auth = ", ".join((d.get("author_name") or [])[:2])
+                        if key and c_title and _score_match(clean_title, clean_author, c_title, c_auth) >= 0.4:
+                            _add(
+                                c_title[:110],
+                                f"https://openlibrary.org{key}",
+                                "Open Library",
+                                f"Tác giả: {c_auth}" if c_auth else "Mở thẳng trang sách trên Open Library",
+                            )
+            except Exception:  # noqa: BLE001
+                pass
+
+        # 4. Wikipedia (Tiếng Việt & Tiếng Anh) -> link TRỰC TIẾP bài viết bách khoa nếu khớp
+        if len(clean_title) >= 3:
+            for lang, lang_label in (("vi", "Wikipedia VN"), ("en", "Wikipedia EN")):
+                try:
                     r = client.get(
                         f"https://{lang}.wikipedia.org/w/api.php",
                         params={"action": "opensearch", "search": clean_title, "limit": 2, "namespace": 0, "format": "json"},
@@ -276,43 +331,23 @@ def find_reference_links(title: str = "", author: str = "", isbn: str = "", dire
                     if r.status_code == 200:
                         arr = r.json()
                         if isinstance(arr, list) and len(arr) >= 4 and arr[1] and arr[3]:
-                            _add(f"{lang_label}: {arr[1][0]}", arr[3][0], "Wikipedia", "Đọc bài viết bách khoa liên quan tới cuốn sách")
-            except Exception:  # noqa: BLE001
-                pass
+                            _add(
+                                arr[1][0][:110],
+                                arr[3][0],
+                                lang_label,
+                                "Mở thẳng bài viết Wikipedia liên quan đến cuốn sách",
+                            )
+                except Exception:  # noqa: BLE001
+                    pass
 
-    # 3. Các link tra cứu Google & nhà sách điền sẵn nhan đề / tác giả / ISBN
-    q_full = " ".join(x for x in [clean_title, clean_author] if x).strip() or clean_isbn
-    if q_full:
+    # 5. Dự phòng cuối cùng nếu không có bất kỳ trang trực tiếp nào (VD: giáo trình nội bộ cực hiếm)
+    if not links:
+        q_full = " ".join(x for x in [clean_title, clean_author] if x).strip() or clean_isbn
         _add(
-            f'Google: "{clean_title or clean_isbn}" (giới thiệu & tóm tắt)',
-            f"https://www.google.com/search?q={quote_plus(q_full + ' giới thiệu tóm tắt sách')}",
-            "Google Search",
-            "Tìm bài viết, mục lục và review sách trên Google",
-        )
-        _add(
-            "Google Books (Xem thông tin & trích đoạn)",
-            f"https://www.google.com/search?tbm=bks&q={quote_plus(q_full)}",
-            "Google Books",
-            "Đối chiếu NXB, tác giả, năm xuất bản và mô tả sách",
-        )
-        _add(
-            "Nhà sách Fahasa (Sách tiếng Việt & giá bìa)",
-            f"https://www.fahasa.com/searchengine?q={quote_plus(clean_title or clean_isbn)}",
-            "Fahasa VN",
-            "Kiểm tra tóm tắt tiếng Việt, nhà xuất bản và giá bìa tại Việt Nam",
-        )
-        _add(
-            "Goodreads (Tóm tắt & Đánh giá độc giả)",
-            f"https://www.goodreads.com/search?q={quote_plus(clean_isbn or q_full)}",
-            "Goodreads",
-            "Xem mô tả gốc và đánh giá cộng đồng độc giả",
-        )
-    if clean_isbn and not any("openlibrary.org" in x["url"] for x in links):
-        _add(
-            f"Open Library (ISBN {clean_isbn})",
-            f"https://openlibrary.org/isbn/{clean_isbn}",
-            "Open Library",
-            "Xem hồ sơ xuất bản quốc tế theo mã ISBN",
+            f'Tra nhanh Google: "{clean_title or clean_isbn}"',
+            f"https://www.google.com/search?q={quote_plus(q_full + ' giới thiệu nội dung sách')}",
+            "Google",
+            "Không tìm thấy trang sách trực tiếp — mở kết quả Google để kiểm tra thêm",
         )
 
     return links
