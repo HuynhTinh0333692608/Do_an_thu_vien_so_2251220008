@@ -19,7 +19,7 @@ export default function CirculationPage() {
   ];
   return (
     <div className="p-4 sm:p-6 lg:p-8">
-      <PageHeader title="Quầy Lưu thông" subtitle="Giao – nhận sách, kiểm tra hạn mức gộp và thu phạt tự động." />
+      <PageHeader title="Quản lý Mượn – Trả & Thu phạt" subtitle="Giao – nhận sách tại quầy, kiểm tra hạn mức mượn và thu phạt tự động." />
       <Tabs tabs={tabs} active={tab} onChange={setTab} />
       {tab === "borrow" && <BorrowTab />}
       {tab === "return" && <ReturnTab />}
