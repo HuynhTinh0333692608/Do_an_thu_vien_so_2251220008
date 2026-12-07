@@ -676,61 +676,90 @@ export default function AiCatalogPage() {
                     </span>
                   )}
                 </div>
-                <textarea rows={3} value={form.summary} onChange={(e) => set("summary", e.target.value)} className={`${inputCls} ${ring("summary")}`} />
+                <textarea rows={6} value={form.summary} onChange={(e) => set("summary", e.target.value)} className={`${inputCls} leading-relaxed ${ring("summary")}`} />
               </div>
 
-              {/* Ô nguồn web đối chiếu để Thủ thư mở đọc kiểm chứng nội dung AI tóm tắt trước khi duyệt */}
-              <div className="rounded-2xl border border-sky-200 bg-sky-50/60 p-3.5">
-                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-xs font-extrabold text-sky-900">
-                    <Globe size={14} className="text-sky-700" />
-                    Nguồn web đối chiếu nội dung (Kiểm chứng tóm tắt AI)
-                  </div>
-                  <button
-                    type="button"
-                    disabled={loadingRefs || (!form.title?.trim() && !form.isbn?.trim())}
-                    onClick={refreshRefLinks}
-                    className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-white px-2 py-1 text-[11px] font-bold text-sky-700 transition hover:bg-sky-100 disabled:opacity-50"
-                    title="Tìm lại link Wikipedia, Google, nhà sách theo nhan đề mới"
-                  >
-                    <RefreshCw size={11} className={loadingRefs ? "animate-spin" : ""} />
-                    {loadingRefs ? "Đang tìm…" : "Tìm nguồn mới"}
-                  </button>
-                </div>
-                {displayRefLinks.length ? (
-                  <div className="space-y-1.5">
-                    {displayRefLinks.map((lk, idx) => (
-                      <a
-                        key={idx}
-                        href={lk.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="group flex items-center justify-between gap-2 rounded-xl border border-sky-100 bg-white px-3 py-2 text-xs transition hover:border-sky-300 hover:bg-sky-50/70"
+              {/* Ô nguồn web đối chiếu gọn gàng: link trang sách trực tiếp (1 dòng mảnh) + hàng chip tra cứu nhanh */}
+              {(() => {
+                const searchBadges = new Set(["Google Search", "Google Books", "Fahasa VN", "Goodreads", "Google"]);
+                const directLinks = displayRefLinks.filter((lk) => !searchBadges.has(lk.badge));
+                const searchLinks = displayRefLinks.filter((lk) => searchBadges.has(lk.badge));
+                return (
+                  <div className="rounded-xl border border-sky-200/80 bg-sky-50/50 p-3">
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-xs font-bold text-sky-900">
+                        <Globe size={13} className="text-sky-700" />
+                        Nguồn đối chiếu nội dung
+                      </div>
+                      <button
+                        type="button"
+                        disabled={loadingRefs || (!form.title?.trim() && !form.isbn?.trim())}
+                        onClick={refreshRefLinks}
+                        className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-sky-700 transition hover:bg-sky-100 disabled:opacity-50"
                       >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-800">{lk.badge}</span>
-                            <span className="truncate font-semibold text-slate-800 group-hover:text-sky-800">{lk.label}</span>
-                          </div>
-                          {lk.desc && <p className="mt-0.5 truncate text-[11px] text-slate-500">{lk.desc}</p>}
-                        </div>
-                        <ExternalLink size={14} className="shrink-0 text-sky-600 transition group-hover:translate-x-0.5" />
-                      </a>
-                    ))}
+                        <RefreshCw size={11} className={loadingRefs ? "animate-spin" : ""} />
+                        {loadingRefs ? "Đang tìm…" : "Tìm lại"}
+                      </button>
+                    </div>
+
+                    {directLinks.length > 0 && (
+                      <div className="mb-2 space-y-1">
+                        {directLinks.map((lk, idx) => (
+                          <a
+                            key={idx}
+                            href={lk.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="group flex items-center justify-between gap-2 rounded-lg border border-sky-100 bg-white px-2.5 py-1.5 text-xs transition hover:border-sky-300 hover:bg-sky-50/70"
+                            title={lk.desc || lk.label}
+                          >
+                            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                              <span className="shrink-0 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 ring-1 ring-emerald-200/70">
+                                {lk.badge}
+                              </span>
+                              <span className="truncate font-medium text-slate-800 group-hover:text-sky-800">{lk.label}</span>
+                            </div>
+                            <ExternalLink size={12} className="shrink-0 text-sky-600" />
+                          </a>
+                        ))}
+                      </div>
+                    )}
+
+                    {searchLinks.length > 0 ? (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-medium text-slate-500">Tra thêm:</span>
+                        {searchLinks.map((lk, idx) => (
+                          <a
+                            key={idx}
+                            href={lk.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-sky-800 transition hover:border-sky-400 hover:bg-sky-100"
+                            title={lk.desc || lk.label}
+                          >
+                            {lk.badge}
+                            <ExternalLink size={10} />
+                          </a>
+                        ))}
+                      </div>
+                    ) : (
+                      !directLinks.length && (
+                        <p className="text-[11px] text-slate-500">Nhập Nhan đề hoặc Mã ISBN để tự sinh link đối chiếu nội dung.</p>
+                      )
+                    )}
+
+                    <label className="mt-2 flex cursor-pointer items-center gap-1.5 border-t border-sky-100 pt-2 text-[11px] font-semibold text-sky-900">
+                      <input
+                        type="checkbox"
+                        checked={verifiedSource}
+                        onChange={(e) => setVerifiedSource(e.target.checked)}
+                        className="h-3.5 w-3.5 accent-emerald-600"
+                      />
+                      <span>Đã đối chiếu tóm tắt AI khớp với nội dung sách</span>
+                    </label>
                   </div>
-                ) : (
-                  <p className="text-xs text-slate-500">Nhập Nhan đề hoặc Mã ISBN để hệ thống tự sinh link Google, Wikipedia & nhà sách giúp bạn đối chiếu nội dung.</p>
-                )}
-                <label className="mt-2.5 flex cursor-pointer items-center gap-2 text-xs font-semibold text-sky-900">
-                  <input
-                    type="checkbox"
-                    checked={verifiedSource}
-                    onChange={(e) => setVerifiedSource(e.target.checked)}
-                    className="h-3.5 w-3.5 accent-emerald-600"
-                  />
-                  <span>Tôi đã kiểm tra lại tóm tắt AI khớp với nội dung cuốn sách</span>
-                </label>
-              </div>
+                );
+              })()}
               <div className={`grid gap-4 ${isDocument ? "grid-cols-1" : "grid-cols-2"}`}>
                 <div>
                   <label className={labelCls}>Chuyên ngành gợi ý {confBadge("category")}</label>
