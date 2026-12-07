@@ -276,7 +276,7 @@ def find_reference_links(title: str = "", author: str = "", isbn: str = "", dire
             if not items:
                 r2 = client.get("https://tiki.vn/api/v2/products", params={"q": q_search, "limit": 3})
                 items = (r2.json().get("data") or []) if r2.status_code == 200 else []
-            for it in items[:2]:
+            for it in items[:3]:
                 url_path = str(it.get("url_path") or "").lstrip("/")
                 name = str(it.get("name") or "").strip()
                 if not url_path or not name:
@@ -287,7 +287,7 @@ def find_reference_links(title: str = "", author: str = "", isbn: str = "", dire
                 _add(
                     name[:110],
                     f"https://tiki.vn/{url_path}",
-                    "Nhà Sách Tiki",
+                    "Trang sách Tiki",
                     " · ".join(meta_parts) if meta_parts else "Mở thẳng trang sách để đọc mô tả chi tiết & mục lục",
                 )
         except Exception as exc:  # noqa: BLE001
@@ -340,14 +340,32 @@ def find_reference_links(title: str = "", author: str = "", isbn: str = "", dire
                 except Exception:  # noqa: BLE001
                     pass
 
-    # 5. Dự phòng cuối cùng nếu không có bất kỳ trang trực tiếp nào (VD: giáo trình nội bộ cực hiếm)
-    if not links:
-        q_full = " ".join(x for x in [clean_title, clean_author] if x).strip() or clean_isbn
+    # 5. Luôn bổ sung thêm các nguồn tra cứu mở rộng (Google, Google Books, Fahasa, Goodreads) để Thủ thư có nhiều lựa chọn đối chiếu
+    q_full = " ".join(x for x in [clean_title, clean_author] if x).strip() or clean_isbn
+    if q_full:
         _add(
-            f'Tra nhanh Google: "{clean_title or clean_isbn}"',
-            f"https://www.google.com/search?q={quote_plus(q_full + ' giới thiệu nội dung sách')}",
-            "Google",
-            "Không tìm thấy trang sách trực tiếp — mở kết quả Google để kiểm tra thêm",
+            f'Google: "{clean_title or clean_isbn}" (giới thiệu & tóm tắt)',
+            f"https://www.google.com/search?q={quote_plus(q_full + ' giới thiệu tóm tắt sách')}",
+            "Google Search",
+            "Tìm bài viết, mục lục và review chi tiết trên Google",
+        )
+        _add(
+            "Google Books (Thông tin xuất bản & trích đoạn)",
+            f"https://www.google.com/search?tbm=bks&q={quote_plus(q_full)}",
+            "Google Books",
+            "Đối chiếu nhà xuất bản, tác giả, năm xuất bản và mô tả sách",
+        )
+        _add(
+            "Nhà sách Fahasa (Sách tiếng Việt & giá bìa)",
+            f"https://www.fahasa.com/searchengine?q={quote_plus(clean_title or clean_isbn)}",
+            "Fahasa VN",
+            "Kiểm tra tóm tắt tiếng Việt, nhà xuất bản và giá bìa tại Việt Nam",
+        )
+        _add(
+            "Goodreads (Tóm tắt & Đánh giá cộng đồng)",
+            f"https://www.goodreads.com/search?q={quote_plus(clean_isbn or q_full)}",
+            "Goodreads",
+            "Xem mô tả gốc và đánh giá cộng đồng độc giả quốc tế",
         )
 
     return links
