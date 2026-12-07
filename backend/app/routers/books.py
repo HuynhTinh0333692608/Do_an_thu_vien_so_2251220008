@@ -274,9 +274,13 @@ async def analyze(
     )
 
     # Đối chiếu Google Books API (+ dự phòng Open Library) cho ảnh bìa sách giấy
+    looked_direct_url = ""
+    looked_direct_src = ""
     if is_image and result.get("title"):
         looked = book_lookup.lookup_book_metadata(result["title"], result.get("author") or "")
         if looked:
+            looked_direct_url = looked.get("infoLink") or ""
+            looked_direct_src = looked.get("source") or "google_books"
             if not isbn_val and looked.get("isbn"):
                 isbn_val = str(looked["isbn"])[:32]
             if not result.get("author") and looked.get("author"):
@@ -308,6 +312,14 @@ async def analyze(
     call_no = book_codes.build_call_number(cat_obj.name if cat_obj else "", result.get("author") or "", result.get("year"), result.get("title") or "")
     suggested_barcodes = book_codes.generate_next_barcodes(db, cat_obj.name if cat_obj else "", shelf_obj.code if shelf_obj else "", 1)
 
+    ref_links = book_lookup.find_reference_links(
+        result.get("title") or "",
+        result.get("author") or "",
+        isbn_val,
+        direct_url=looked_direct_url,
+        direct_source=looked_direct_src,
+    )
+
     result.update(
         {
             "isbn": isbn_val,
@@ -320,10 +332,28 @@ async def analyze(
             "aiEngine": "groq" if groq_data else "local",
             "summarySource": summary_source,
             "summarySourceLabel": summary_source_label,
+            "referenceLinks": ref_links,
             "notes": notes,
         }
     )
     return result
+
+
+class ReferenceLinksIn(BaseModel):
+    title: str = ""
+    author: str = ""
+    isbn: str = ""
+
+
+@router.post("/ai/reference-links")
+def get_reference_links(
+    data: ReferenceLinksIn,
+    user: User = Depends(require_roles(*STAFF)),
+):
+    """Tìm các link web liên quan (Google, Wikipedia, Google Books, Fahasa, Goodreads, Open Library) để Thủ thư đối chiếu nội dung sách."""
+    return {
+        "referenceLinks": book_lookup.find_reference_links(data.title, data.author, data.isbn),
+    }
 
 
 class IsbnLookupIn(BaseModel):
@@ -408,6 +438,14 @@ def lookup_isbn_ai(
     call_no = book_codes.build_call_number(cat_obj.name if cat_obj else "", author, year, title)
     suggested_barcodes = book_codes.generate_next_barcodes(db, cat_obj.name if cat_obj else "", shelf_obj.code if shelf_obj else "", 1)
 
+    ref_links = book_lookup.find_reference_links(
+        title,
+        author,
+        clean_isbn,
+        direct_url=(looked.get("infoLink") or "") if looked else "",
+        direct_source=(looked.get("source") or "") if looked else "",
+    )
+
     return {
         "found": bool(looked and looked.get("title")),
         "title": title,
@@ -429,6 +467,7 @@ def lookup_isbn_ai(
         "aiEngine": "groq" if config.GROQ_API_KEY else "local",
         "summarySource": summary_source,
         "summarySourceLabel": summary_source_label,
+        "referenceLinks": ref_links,
         "notes": notes,
     }
 

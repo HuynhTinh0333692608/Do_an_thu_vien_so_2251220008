@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Barcode, BookPlus, Camera, CheckCircle2, Cpu, FileText, FileUp, Image as ImageIcon, LoaderCircle, RotateCcw, ScanLine, ScanText, Search, Sparkles, Tags, TriangleAlert } from "lucide-react";
+import { Barcode, BookPlus, Camera, CheckCircle2, Cpu, ExternalLink, FileText, FileUp, Globe, Image as ImageIcon, LoaderCircle, RefreshCw, RotateCcw, ScanLine, ScanText, Search, Sparkles, Tags, TriangleAlert } from "lucide-react";
 import BarcodeScannerModal from "../../components/BarcodeScannerModal";
 import { PageHeader } from "../../components/ui";
 import { useLibrary } from "../../context/libraryContext";
@@ -28,6 +28,9 @@ export default function AiCatalogPage() {
   const [isbnInput, setIsbnInput] = useState("");
   const [isbnScanOpen, setIsbnScanOpen] = useState(false);
   const [manualIsbnScanOpen, setManualIsbnScanOpen] = useState(false);
+  const [refLinks, setRefLinks] = useState([]);
+  const [loadingRefs, setLoadingRefs] = useState(false);
+  const [verifiedSource, setVerifiedSource] = useState(false);
   const inputRef = useRef(null);
   const manualCoverRef = useRef(null);
 
@@ -46,6 +49,8 @@ export default function AiCatalogPage() {
     setFile(null);
     setPreviewUrl(null);
     setAi(null);
+    setRefLinks([]);
+    setVerifiedSource(false);
     setForm({
       title: "",
       author: "",
@@ -75,6 +80,8 @@ export default function AiCatalogPage() {
     try {
       const d = await api.post("/ai/lookup-isbn", { isbn: clean });
       setAi(d);
+      setRefLinks(d.referenceLinks || []);
+      setVerifiedSource(false);
       const firstShelf = d.shelfId || shelves.find((s) => s.categoryId === d.categoryId)?.id || shelves[0]?.id || "";
       setForm({
         title: d.title || "",
@@ -144,6 +151,8 @@ export default function AiCatalogPage() {
 
     const d = res.data;
     setAi(d);
+    setRefLinks(d.referenceLinks || []);
+    setVerifiedSource(false);
     const firstShelf = d.shelfId || shelves.find((s) => s.categoryId === d.categoryId)?.id || shelves[0]?.id || "";
     setForm({
       title: d.title || "",
@@ -172,6 +181,8 @@ export default function AiCatalogPage() {
     setManualCover(null);
     setManualCoverUrl(null);
     setAi(null);
+    setRefLinks([]);
+    setVerifiedSource(false);
     setForm(null);
   };
 
@@ -185,6 +196,57 @@ export default function AiCatalogPage() {
       </span>
     );
   const ring = (key) => (lowConf(key) ? "!border-amber-400 !bg-amber-50/50" : "");
+
+  const refreshRefLinks = async () => {
+    if (!form) return;
+    const qTitle = (form.title || "").trim();
+    const qIsbn = (form.isbn || "").trim();
+    if (!qTitle && !qIsbn) return;
+    setLoadingRefs(true);
+    try {
+      const r = await api.post("/ai/reference-links", {
+        title: qTitle,
+        author: (form.author || "").trim(),
+        isbn: qIsbn,
+      });
+      setRefLinks(r.referenceLinks || []);
+    } catch {
+      /* giữ nguyên link cũ */
+    } finally {
+      setLoadingRefs(false);
+    }
+  };
+
+  const buildFallbackLinks = () => {
+    const t = (form?.title || "").trim();
+    const a = (form?.author || "").trim();
+    const i = (form?.isbn || "").trim();
+    const q = [t, a].filter(Boolean).join(" ") || i;
+    if (!q) return [];
+    const enc = encodeURIComponent(q);
+    return [
+      {
+        label: `Google: "${t || i}" (giới thiệu & tóm tắt)`,
+        url: `https://www.google.com/search?q=${encodeURIComponent(`${q} giới thiệu tóm tắt sách`)}`,
+        badge: "Google Search",
+        desc: "Tìm bài viết, mục lục và review sách trên Google",
+      },
+      {
+        label: "Google Books (Xem thông tin & trích đoạn)",
+        url: `https://www.google.com/search?tbm=bks&q=${enc}`,
+        badge: "Google Books",
+        desc: "Đối chiếu NXB, tác giả, năm xuất bản và mô tả sách",
+      },
+      {
+        label: "Nhà sách Fahasa (Sách tiếng Việt & giá bìa)",
+        url: `https://www.fahasa.com/searchengine?q=${encodeURIComponent(t || i)}`,
+        badge: "Fahasa VN",
+        desc: "Kiểm tra tóm tắt tiếng Việt và giá bìa tại Việt Nam",
+      },
+    ];
+  };
+
+  const displayRefLinks = refLinks.length ? refLinks : buildFallbackLinks();
 
   const generateStandardCodes = async () => {
     if (!form) return;
@@ -615,6 +677,59 @@ export default function AiCatalogPage() {
                   )}
                 </div>
                 <textarea rows={3} value={form.summary} onChange={(e) => set("summary", e.target.value)} className={`${inputCls} ${ring("summary")}`} />
+              </div>
+
+              {/* Ô nguồn web đối chiếu để Thủ thư mở đọc kiểm chứng nội dung AI tóm tắt trước khi duyệt */}
+              <div className="rounded-2xl border border-sky-200 bg-sky-50/60 p-3.5">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-extrabold text-sky-900">
+                    <Globe size={14} className="text-sky-700" />
+                    Nguồn web đối chiếu nội dung (Kiểm chứng tóm tắt AI)
+                  </div>
+                  <button
+                    type="button"
+                    disabled={loadingRefs || (!form.title?.trim() && !form.isbn?.trim())}
+                    onClick={refreshRefLinks}
+                    className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-white px-2 py-1 text-[11px] font-bold text-sky-700 transition hover:bg-sky-100 disabled:opacity-50"
+                    title="Tìm lại link Wikipedia, Google, nhà sách theo nhan đề mới"
+                  >
+                    <RefreshCw size={11} className={loadingRefs ? "animate-spin" : ""} />
+                    {loadingRefs ? "Đang tìm…" : "Tìm nguồn mới"}
+                  </button>
+                </div>
+                {displayRefLinks.length ? (
+                  <div className="space-y-1.5">
+                    {displayRefLinks.map((lk, idx) => (
+                      <a
+                        key={idx}
+                        href={lk.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="group flex items-center justify-between gap-2 rounded-xl border border-sky-100 bg-white px-3 py-2 text-xs transition hover:border-sky-300 hover:bg-sky-50/70"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-800">{lk.badge}</span>
+                            <span className="truncate font-semibold text-slate-800 group-hover:text-sky-800">{lk.label}</span>
+                          </div>
+                          {lk.desc && <p className="mt-0.5 truncate text-[11px] text-slate-500">{lk.desc}</p>}
+                        </div>
+                        <ExternalLink size={14} className="shrink-0 text-sky-600 transition group-hover:translate-x-0.5" />
+                      </a>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-500">Nhập Nhan đề hoặc Mã ISBN để hệ thống tự sinh link Google, Wikipedia & nhà sách giúp bạn đối chiếu nội dung.</p>
+                )}
+                <label className="mt-2.5 flex cursor-pointer items-center gap-2 text-xs font-semibold text-sky-900">
+                  <input
+                    type="checkbox"
+                    checked={verifiedSource}
+                    onChange={(e) => setVerifiedSource(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-emerald-600"
+                  />
+                  <span>Tôi đã kiểm tra lại tóm tắt AI khớp với nội dung cuốn sách</span>
+                </label>
               </div>
               <div className={`grid gap-4 ${isDocument ? "grid-cols-1" : "grid-cols-2"}`}>
                 <div>

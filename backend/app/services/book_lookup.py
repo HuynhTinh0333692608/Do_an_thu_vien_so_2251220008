@@ -1,7 +1,9 @@
-"""Tra cứu đối chiếu metadata & mô tả sách thật từ Google Books API (dự phòng Open Library API)."""
+"""Tra cứu đối chiếu metadata & mô tả sách thật từ Google Books API, Open Library API và tìm link web đối chiếu."""
 import logging
+import os
 import re
 import unicodedata
+from urllib.parse import quote_plus
 
 import httpx
 
@@ -53,7 +55,6 @@ def _search_google_books(title: str, author: str = "") -> dict | None:
                 return None
             items = r.json().get("items") or []
             if not items and author:
-                # Thử lại chỉ với nhan đề nếu kèm tác giả không có kết quả
                 r = client.get(GOOGLE_BOOKS_URL, params={"q": title, "maxResults": 5, "printType": "books"})
                 if r.status_code == 200:
                     items = r.json().get("items") or []
@@ -170,13 +171,14 @@ def lookup_by_isbn(raw_isbn: str) -> dict | None:
                 payload = r.json().get(f"ISBN:{clean}")
                 if payload and payload.get("title"):
                     authors = ", ".join(a.get("name", "") for a in (payload.get("authors") or []) if a.get("name"))
+                    if not authors and payload.get("by_statement"):
+                        authors = re.sub(r"^\s*by\s+", "", str(payload["by_statement"]), flags=re.I).strip(" .")
                     desc = ""
                     excerpts = payload.get("excerpts") or []
                     if excerpts and isinstance(excerpts[0], dict):
                         desc = str(excerpts[0].get("text") or "")
                     if not desc and payload.get("notes"):
                         desc = str(payload.get("notes") or "")
-                    # Thử lấy mô tả đầy đủ từ work key nếu có
                     if not desc:
                         ed_r = client.get(f"https://openlibrary.org/isbn/{clean}.json")
                         if ed_r.status_code == 200:
@@ -211,8 +213,6 @@ def lookup_by_isbn(raw_isbn: str) -> dict | None:
 
     # 2. Google Books API (dự phòng hoặc khi có API Key)
     try:
-        import os
-
         params = {"q": f"isbn:{clean}", "maxResults": 3}
         gb_key = os.getenv("GOOGLE_BOOKS_API_KEY", "").strip()
         if gb_key:
@@ -241,3 +241,78 @@ def lookup_by_isbn(raw_isbn: str) -> dict | None:
         log.warning("Google Books ISBN lookup lỗi: %s", exc)
 
     return None
+
+
+def find_reference_links(title: str = "", author: str = "", isbn: str = "", direct_url: str = "", direct_source: str = "") -> list[dict]:
+    """Tạo danh sách link web đối chiếu thực tế (Wikipedia, Open Library, Google, Google Books, Fahasa, Goodreads)
+    để Thủ thư bấm mở đọc nội dung thật và kiểm chứng phần AI tóm tắt trước khi duyệt xuất bản."""
+    clean_title = (title or "").strip()
+    clean_author = (author or "").strip()
+    clean_isbn = re.sub(r"[^0-9Xx]", "", isbn or "").upper()
+    links: list[dict] = []
+    seen_urls: set[str] = set()
+
+    def _add(label: str, url: str, badge: str, desc: str):
+        if not url or url in seen_urls:
+            return
+        seen_urls.add(url)
+        links.append({"label": label, "url": url, "badge": badge, "desc": desc})
+
+    # 1. Link trực tiếp đã khớp từ Open Library / Google Books (nếu có)
+    if direct_url:
+        src_name = "Google Books" if direct_source == "google_books" else "Open Library"
+        _add(f"Trang sách gốc trên {src_name}", direct_url, "Khớp trực tiếp", "Mở trực tiếp biểu ghi sách thật đã đối chiếu")
+
+    # 2. Tra cứu bài viết Wikipedia (Việt + Anh) theo nhan đề sách (API miễn phí, không cần Key)
+    if len(clean_title) >= 3:
+        for lang, lang_label in (("vi", "Wikipedia Tiếng Việt"), ("en", "Wikipedia Tiếng Anh")):
+            try:
+                with httpx.Client(timeout=3.5) as client:
+                    r = client.get(
+                        f"https://{lang}.wikipedia.org/w/api.php",
+                        params={"action": "opensearch", "search": clean_title, "limit": 2, "namespace": 0, "format": "json"},
+                        headers={"User-Agent": "DAU-Library-AI/1.0"},
+                    )
+                    if r.status_code == 200:
+                        arr = r.json()
+                        if isinstance(arr, list) and len(arr) >= 4 and arr[1] and arr[3]:
+                            _add(f"{lang_label}: {arr[1][0]}", arr[3][0], "Wikipedia", "Đọc bài viết bách khoa liên quan tới cuốn sách")
+            except Exception:  # noqa: BLE001
+                pass
+
+    # 3. Các link tra cứu Google & nhà sách điền sẵn nhan đề / tác giả / ISBN
+    q_full = " ".join(x for x in [clean_title, clean_author] if x).strip() or clean_isbn
+    if q_full:
+        _add(
+            f'Google: "{clean_title or clean_isbn}" (giới thiệu & tóm tắt)',
+            f"https://www.google.com/search?q={quote_plus(q_full + ' giới thiệu tóm tắt sách')}",
+            "Google Search",
+            "Tìm bài viết, mục lục và review sách trên Google",
+        )
+        _add(
+            "Google Books (Xem thông tin & trích đoạn)",
+            f"https://www.google.com/search?tbm=bks&q={quote_plus(q_full)}",
+            "Google Books",
+            "Đối chiếu NXB, tác giả, năm xuất bản và mô tả sách",
+        )
+        _add(
+            "Nhà sách Fahasa (Sách tiếng Việt & giá bìa)",
+            f"https://www.fahasa.com/searchengine?q={quote_plus(clean_title or clean_isbn)}",
+            "Fahasa VN",
+            "Kiểm tra tóm tắt tiếng Việt, nhà xuất bản và giá bìa tại Việt Nam",
+        )
+        _add(
+            "Goodreads (Tóm tắt & Đánh giá độc giả)",
+            f"https://www.goodreads.com/search?q={quote_plus(clean_isbn or q_full)}",
+            "Goodreads",
+            "Xem mô tả gốc và đánh giá cộng đồng độc giả",
+        )
+    if clean_isbn and not any("openlibrary.org" in x["url"] for x in links):
+        _add(
+            f"Open Library (ISBN {clean_isbn})",
+            f"https://openlibrary.org/isbn/{clean_isbn}",
+            "Open Library",
+            "Xem hồ sơ xuất bản quốc tế theo mã ISBN",
+        )
+
+    return links
